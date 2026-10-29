@@ -6,6 +6,8 @@ public meta import Veil.Frontend.DSL.Tactic
 public meta import Veil.Core.UI.Verifier.AssertionErrors
 public meta import Veil.Frontend.DSL.Module.VCGen
 public meta import Veil.Backend.Tactic.Frame
+public meta import Veil.Frontend.DSL.Module.ReachableInvariants
+public meta import Veil.Frontend.DSL.Module.Elaborators.InvSet
 public meta import Veil.Core.Tools.Verifier.Server
 public meta import Veil.Core.Tools.Verifier.Results
 meta import Veil.Core.Tools.Verifier.TheoremDischarger
@@ -34,6 +36,7 @@ private def throwIfNoInitializerDefined (mod : Module) : CommandElabM Unit := do
 conditions, starting the `doesNotThrow` checks. This needs the WP-based
 verification definitions of every procedure. -/
 private def Module.prepareVerification (mod : Module) (stx : Syntax) : CommandElabM Module := do
+  let mod ← mod.withInstanceInvSets
   -- Generate ActionTag type for symbolic model checking
   -- NOTE: ActionTag is query-local (not a module sort), but we generate the
   -- axiomatisation class and concrete type here for convenience
@@ -64,6 +67,8 @@ private def Module.prepareVerification (mod : Module) (stx : Syntax) : CommandEl
     pure mod
   Verifier.runManager
   mod.generateDoesNotThrowVCs
+  mod.generateContractVCs
+  mod.generateFrameVCs
   -- Warn at the assertion site. Explicit invariant checks report failed VCs at the command.
   Verifier.runFilteredAsync Verifier.isDoesNotThrow logDoesNotThrowWarnings
   mod.generateInvariantVCs
@@ -215,11 +220,13 @@ def elabGenSpec : CommandElab := fun stx => do
   -- Use dynamic trace class name for detailed profiling
   withTraceNode `veil.perf.elaborator.genSpec (fun _ => return "#gen_spec") do
     let mod ← getCurrentModule (errMsg := "You cannot elaborate a specification outside of a Veil module!")
+    if ← mod.finishTemplateSpec stx then return
     let mod ← mod.ensureSpecIsFinalized stx
     -- A previous #gen_spec may have finalized the spec while deferring verification.
     let mod ← if veil.deferVCGeneration.get (← getOptions) then pure mod
       else mod.ensureVerificationSpec stx
     localEnv.modifyModule (fun _ => mod)
+    saveModuleTemplate mod
 
 private def proofHasSorryGoalCount (results : VerificationResults VCMetadata SmtResult) : Nat :=
   results.vcs.foldl (init := 0) fun count vc =>
@@ -305,14 +312,26 @@ private def throwUnknownCheckAction (mod : Module) (actionName : Name) : Command
       s!"Available actions: {", ".intercalate availableActions.toList}"
   throwError s!"Unknown action {actionName} for #check_action. {suggestion}"
 
-@[command_elab Veil.checkInvariants, incremental]
+@[command_elab Veil.checkInvariants, command_elab Veil.checkInvariantsSelected, incremental]
 def elabCheckInvariants : CommandElab := fun stx => withStreamingInfo stx do
   -- Use dynamic trace class name for detailed profiling
   withTraceNode `veil.perf.elaborator.checkInvariants (fun _ => return "#check_invariants") do
     -- Skip in compilation mode (no verification feedback needed)
     let mod ← getCurrentModule (errMsg := "You cannot #check_invariant outside of a Veil module!")
+    if stx.getKind == ``checkInvariantsSelected && !stx[2].isNone then
+      throwErrorAt stx "`using` overrides require separate proof provenance and are not supported yet; declare the desired support with `invset ... extends ...`"
     let mod ← mod.ensureVerificationSpec stx
-    runFilteredInvariantCheck stx mod VCMetadata.isInduction
+    if stx.getKind == ``checkInvariantsSelected then
+      let target := stx[1].getId
+      let some group := mod.invSets[target]?
+        | throwErrorAt stx "unknown invset or isolate {target}"
+      logInfoAt stx m!"Checking partial invariant view {target}; global reachability still requires all proof obligations."
+      runFilteredInvariantCheck stx mod fun
+        | .induction m => group.targets.contains m.property ||
+            m.property == `doesNotThrow || m.property == `contract || m.property == `frame
+        | .trace _ => false
+    else
+      runFilteredInvariantCheck stx mod VCMetadata.isInduction
 
 @[command_elab Veil.checkAction, incremental]
 def elabCheckAction : CommandElab := fun stx => do
@@ -322,7 +341,9 @@ def elabCheckAction : CommandElab := fun stx => do
   withTraceNode `veil.perf.elaborator.checkAction (fun _ => return "#check_action") do
     let mod ← getCurrentModule (errMsg := "You cannot #check_action outside of a Veil module!")
     mod.throwIfSpecNotFinalized
-    let actionName := stx[1].getId
+    let requestedName := stx[1].getId
+    let actionName := (mod.instanceNames.find? (·.1 == requestedName)).map (·.2)
+      |>.getD requestedName
     unless (getCheckableAction? mod actionName).isSome do
       throwUnknownCheckAction mod actionName
     let mod ← mod.ensureVerificationSpec stx
@@ -362,5 +383,6 @@ def elabGenTheorems : CommandElab := fun stx => do
         let remaining := current.extract 1 current.size
         if remaining.isEmpty then generators.erase mod.name
         else generators.insert mod.name remaining
+    mod.generateReachableInvariantTheorems (← parseTheoremSortSubstitutions stx)
 
 end Veil

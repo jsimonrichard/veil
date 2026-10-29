@@ -182,7 +182,7 @@ def build (ctx : QueryCtx) (faultAt : Option String) : TermElabM Record := do
 
 /-- The normalized transition relation of the module, built on first use; `none` when the option
 is off or the normalization failed, which restores the environment and warns once. -/
-def ensure (ctx : QueryCtx) : TermElabM (Option Name) := do
+def «ensure» (ctx : QueryCtx) : TermElabM (Option Name) := do
   unless veil.synthesizer.normalizeTr.get (← getOptions) do return none
   if let some name ← available ctx.mod then return some name
   if (failed.getState (← getEnv)).contains ctx.mod.name then return none
