@@ -75,6 +75,8 @@ def runTraceQuery (stmt : Expr) (numTransitions : Nat) : TermElabM TraceQueryAns
       let some model := sat.findSome? id
         | return .failed m!"the solver found a trace, but returned no model"
       try
+        if veil.trace.debug.failDecode.get (← getOptions) then
+          throwError "injected failure, veil.trace.debug.failDecode"
         return .sat (← buildTraceFromModel model mod numTransitions)
       catch ex =>
         return .failed m!"the solver found a trace, but it could not be read from the model: \

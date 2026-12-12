@@ -665,6 +665,38 @@ node`) from the solver's model, proving their axioms by evaluation.
 theorems with `Elab.async false`, and a theorem written by hand needs
 `set_option Elab.async false in`.
 
+##### Traces of Unknown Length
+
+`any actions` stands for a number of steps the solver chooses (at most one
+`any actions` per trace). Veil searches up to `veil.trace.maxSteps` steps
+(default 64), and reports an error if there is no trace within that bound:
+
+```lean
+sat trace [leader_elected] minimal {
+  any actions
+  assert (∃ l, leader l)
+}
+```
+
+Each query unrolls `any actions` to `k` slots, each one step or one stutter
+(a slot that keeps the state), so it covers every length up to `k`. The bound
+starts at `veil.trace.initialSteps` (default 8; set it to a length you know,
+e.g. from `#model_check`) and doubles until a trace is found.
+
+A named trace adds the theorem `leader_elected`: a trace exists with the length
+found, proved by replaying the trace (`veil_trace_witness`), not by trusting the
+solver. With `minimal`, Veil also shortens the trace until no shorter one
+exists, and adds `leader_elected_minimal`: no trace has fewer steps in
+`any actions`. That theorem comes from a single unsatisfiable query, trusted or
+reconstructed according to `veil.smt.trust`. Veil reports the length and a
+`sat trace` with the steps it found.
+
+The minimum is over every instantiation of the module (sort sizes, theory and
+typeclass instances) that the trace's assertions allow. To get the minimum for
+one particular configuration, pin it down with assertions on the initial state.
+
+`set_option trace.veil.trace.search true` shows the queries of the search.
+
 #### Checking Temporal Properties
 
 `#temporal_check` model checks the module's temporal properties on a finite

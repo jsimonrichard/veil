@@ -16,16 +16,23 @@ scoped syntax (name := any_action) atomic("any" "action") : trace_line
 syntax traceAnyAction := any_action_star <|> any_action
 
 scoped syntax (name := traceAnyNActions) "any " num " actions": trace_line
+/-- Some number of steps, each by any action. The length is found by the solver; at most one
+per trace. -/
+scoped syntax (name := traceAnyActions) atomic("any" "actions") : trace_line
 
 scoped syntax (name := traceActionName) ident : trace_line
-syntax traceAction := (traceActionName <|> traceAnyAction <|> traceAnyNActions)
+-- `any actions` before `any n actions`, which would consume `any`.
+syntax traceAction := (traceActionName <|> traceAnyAction <|> traceAnyActions <|> traceAnyNActions)
 
 scoped syntax (name := traceAssertion) "assert " term:max : trace_line
 
 syntax traceLine := (traceAction <|> traceAssertion)
 syntax traceSpec := manyIndent(traceLine)
 
-scoped syntax expected_smt_result "trace" ("[" ident "]")? "{"
+/-- `minimal` after a trace's name: also prove that no shorter trace exists. -/
+syntax traceMinimal := &"minimal"
+
+scoped syntax expected_smt_result "trace" ("[" ident "]")? (traceMinimal)? "{"
   traceSpec
 "}" (term)? : command
 

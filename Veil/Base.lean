@@ -35,6 +35,7 @@ initialize
   registerTraceClass `veil.wp
   registerTraceClass `veil.timing
   registerTraceClass `veil.extraction
+  registerTraceClass `veil.trace.search
   -- Performance trace classes (integrate with Lean's profiler)
   registerTraceClass `veil.perf (inherited := true)
   registerTraceClass `veil.perf.elaborator
@@ -156,6 +157,18 @@ register_option veil.smt.trust : Bool := {
 register_option veil.smt.timeout : Nat := {
   defValue := 60
   descr := "Timeout for the SMT solver in seconds. Default is 60 seconds."
+}
+
+register_option veil.trace.maxSteps : Nat := {
+  defValue := 64
+  descr := "The longest trace `sat trace { … any actions … }` searches for. The search fails \
+  with an error if no trace of at most this many steps exists."
+}
+
+register_option veil.trace.initialSteps : Nat := {
+  defValue := 8
+  descr := "The bound `sat trace { … any actions … }` first searches up to; it is doubled until a \
+  trace is found. Set it to a known length (e.g. from `#model_check`) to start there."
 }
 
 register_option veil.trace.debug.failDecode : Bool := {
