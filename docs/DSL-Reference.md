@@ -689,7 +689,10 @@ A named trace adds the theorem `leader_elected`: a trace exists with the length
 found, proved by replaying the trace (`veil_trace_witness`), not by trusting the
 solver. With `minimal`, Veil also shortens the trace until no shorter one
 exists, and adds `leader_elected_minimal`: no trace has fewer steps in
-`any actions`. That theorem comes from a single unsatisfiable query, trusted or
+`any actions`. To shorten the trace, it first asks for one step fewer, and if
+there is still a trace, halves the gap between the lengths known to have a
+trace and not to (`set_option veil.trace.shrink "linear"` keeps asking for one
+step fewer instead). That theorem comes from a single unsatisfiable query, trusted or
 reconstructed according to `veil.smt.trust`. The search itself always asks SMT,
 since traces are read from its models; with another `veil.solver` (such as
 `grind+smt`), the theorem is proved again by `veil_bmc` with that solver. Veil reports the length and a

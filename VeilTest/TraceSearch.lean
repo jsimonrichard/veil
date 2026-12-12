@@ -56,6 +56,22 @@ info: 'TraceSearchFlag.flag_set_minimal' depends on axioms: [propext, Classical.
 #guard_msgs in
 #print axioms flag_set_minimal
 
+-- `veil.trace.shrink "linear"` asks for one step fewer each time.
+#guard_msgs(drop info) in
+set_option veil.trace.shrink "linear" in
+sat trace [flag_set_linear] minimal {
+  any actions
+  assert flag
+}
+
+/-- error: veil.trace.shrink is "fast"; its values are "binary" and "linear" -/
+#guard_msgs in
+set_option veil.trace.shrink "fast" in
+sat trace minimal {
+  any actions
+  assert flag
+}
+
 -- Without `minimal`, only the existence theorem is added.
 #guard_msgs(drop info) in
 sat trace [flag_set_again] {
@@ -283,8 +299,8 @@ sat trace [either] minimal {
 end TraceSearchTheories
 
 /-! The solver's first trace can be longer than the shortest: here it finds a
-leader after 8 steps, and the search shortens the trace one step at a time
-until no trace of 2 steps exists. -/
+leader after 8 steps. One step fewer still has a trace, so the search halves
+the gap from then on, until no trace of 2 steps exists. -/
 veil module TraceSearchRing
 
 type node
@@ -326,14 +342,12 @@ safety [single_leader] leader N ∧ leader M → N = M
 /--
 trace: [veil.trace.search] at most 8 steps: a trace with 8
 [veil.trace.search] at most 7 steps: a trace with 7
-[veil.trace.search] at most 6 steps: a trace with 6
-[veil.trace.search] at most 5 steps: a trace with 5
-[veil.trace.search] at most 4 steps: a trace with 4
 [veil.trace.search] at most 3 steps: a trace with 3
+[veil.trace.search] at most 1 steps: no trace
 [veil.trace.search] at most 2 steps: no trace
-[veil.trace.search] 7 queries, 1 unsatisfiable
+[veil.trace.search] 5 queries, 2 unsatisfiable
 ---
-info: Found a trace with 3 steps in `any actions`, and none shorter (leader_elected_minimal). Solver queries: 7, unsatisfiable: 1.
+info: Found a trace with 3 steps in `any actions`, and none shorter (leader_elected_minimal). Solver queries: 5, unsatisfiable: 2.
 Re-check with:
 sat trace [leader_elected] {
   send

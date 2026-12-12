@@ -171,6 +171,15 @@ register_option veil.trace.initialSteps : Nat := {
   trace is found. Set it to a known length (e.g. from `#model_check`) to start there."
 }
 
+register_option veil.trace.shrink : String := {
+  defValue := "binary"
+  descr := "How `sat trace … minimal { … any actions … }` shortens the trace it found. \
+  \"binary\" first asks for one step fewer, then halves the gap between what is known to exist \
+  and what is known not to; \
+  \"linear\" asks for one step fewer each time, which needs a single unsatisfiable query but \
+  can take as many satisfiable ones as the trace has steps."
+}
+
 register_option veil.trace.debug.failDecode : Bool := {
   defValue := false
   descr := "For tests: make reading a trace out of a satisfiable symbolic trace query's model \
