@@ -45,6 +45,8 @@ structure VeilTrace where
   /-- Context for interpreting expressions -/
   ctx : Smt.ModelContext
 
+  /-- The module's sort arguments, in the order of `Module.sortParams`. -/
+  sortArgs : Array Expr := #[]
   /-- Sort instantiation info: maps sort name to pretty-printed type name. -/
   sortInstInfo : Array (Name × String) := #[]
   /-- Sort substitution: maps sort parameter fvars to their concrete types. -/
@@ -292,7 +294,7 @@ def buildTraceFromModel (model : Model) (mod : Module) (numTransitions : Nat)
 
   return {
     ctx := model.ctx
-    sortInstInfo, sortSubst, enumAdapts
+    sortArgs, sortInstInfo, sortSubst, enumAdapts
     extraSorts
     theoryExpr, theoryType
     stateType, stateExprs
