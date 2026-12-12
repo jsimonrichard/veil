@@ -51,7 +51,8 @@ inductive TraceQueryAnswer where
   | failed (reason : MessageData)
 
 /-- Run `veil_bmc` on `stmt`, a statement `∀ …, ¬ conj` over `numTransitions`
-transitions as `elabTraceSpec` builds it, and read the solver's answer. -/
+transitions as `elabTraceSpec` builds it, and read the solver's answer. The solver is SMT
+whatever `veil.solver` says: the trace comes from its model. -/
 def runTraceQuery (stmt : Expr) (numTransitions : Nat) : TermElabM TraceQueryAnswer := do
   let mod ← getCurrentModule
   let ch ← Std.CloseableChannel.new
@@ -63,7 +64,8 @@ def runTraceQuery (stmt : Expr) (numTransitions : Nat) : TermElabM TraceQueryAns
     let mv ← mkFreshExprMVar stmt
     let tacticError? ← try
         -- Without recovery: a failure must not be admitted with `sorry` and read as `unsat`.
-        let goals ← Tactic.run mv.mvarId! <| Tactic.withoutRecover <|
+        let goals ← withOptions (veil.solver.set · .smt) <|
+          Tactic.run mv.mvarId! <| Tactic.withoutRecover <|
           Tactic.evalTactic (← `(tactic| veil_bmc))
         pure <| if goals.isEmpty then none else some m!"`veil_bmc` left goals:{goals.map (m!"\n{·}")}"
       catch ex => pure (some ex.toMessageData)
@@ -88,6 +90,14 @@ def runTraceQuery (stmt : Expr) (numTransitions : Nat) : TermElabM TraceQueryAns
     return .unsat (← instantiateMVars mv)
   finally
     modifyEnv (Smt.asyncState.modifyState · fun _ => saved)
+
+/-- Prove `stmt` by `veil_bmc` with the solver `veil.solver` names. -/
+def proveByBmc (stmt : Expr) : TermElabM Expr := do
+  let mv ← mkFreshExprMVar stmt
+  let goals ← Tactic.run mv.mvarId! <| Tactic.withoutRecover <|
+    Tactic.evalTactic (← `(tactic| veil_bmc))
+  unless goals.isEmpty do throwError "`veil_bmc` left goals:{goals.map (m!"\n{·}")}"
+  instantiateMVars mv
 
 /-- `∀ xs, ¬ body` for the goal `∃ xs, body`. -/
 partial def negateExists (e : Expr) : MetaM Expr := do

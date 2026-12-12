@@ -566,7 +566,17 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
   let stx ← getRef
   let mod ← getCurrentModule
   let (result, existence?, recheck) ← Command.runTermElabM fun _ => do
-    let result ← searchTrace mod spec minimal
+    let mut result ← searchTrace mod spec minimal
+    -- The search asks SMT, which gives the traces. The theorem follows `veil.solver`: with another
+    -- solver (e.g. `grind`, which needs no trust), its statement is proved again.
+    if let some (stmt, _) := result.minimality then
+      let solver := veil.solver.get (← getOptions)
+      unless solver matches .smt do
+        let proof ← try proveByBmc stmt
+          catch ex => throwError "no trace has fewer than {result.length} \
+            {if result.length == 1 then "step" else "steps"} in `any actions`, \
+            but `veil_bmc` with `veil.solver` {solver} could not prove it: {ex.toMessageData}"
+        result := { result with minimality := some (stmt, proof) }
     let existence? ← name.mapM fun _ => do
       return (← mkTraceStatement mod (unrollTraceSpec spec result.length false) true).1
     let recheck ← recheckCommand name spec result.found result.steps

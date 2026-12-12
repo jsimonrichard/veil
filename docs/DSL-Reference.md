@@ -644,7 +644,9 @@ of asking the solver:
 
 - `unsat trace [n] { … } by veil_bmc` states that no execution of the given
   shape exists: `∀ …, ¬ (init ∧ steps ∧ assertions)`. `veil_bmc` proves it with
-  the solver, trusted or reconstructed according to `veil.smt.trust`.
+  the solver `veil.solver` names: SMT by default, trusted or reconstructed
+  according to `veil.smt.trust`; `grind`, which needs no trust; or
+  `grind+smt`, which tries `grind` first.
 - `sat trace [n] { … } by tac` states that such an execution exists:
   `∃ …, init ∧ steps ∧ assertions`. The proof gives the execution.
   `veil_trace_witness` asks the solver for one and replays it: the theorem is
@@ -688,7 +690,9 @@ found, proved by replaying the trace (`veil_trace_witness`), not by trusting the
 solver. With `minimal`, Veil also shortens the trace until no shorter one
 exists, and adds `leader_elected_minimal`: no trace has fewer steps in
 `any actions`. That theorem comes from a single unsatisfiable query, trusted or
-reconstructed according to `veil.smt.trust`. Veil reports the length and a
+reconstructed according to `veil.smt.trust`. The search itself always asks SMT,
+since traces are read from its models; with another `veil.solver` (such as
+`grind+smt`), the theorem is proved again by `veil_bmc` with that solver. Veil reports the length and a
 `sat trace` with the steps it found.
 
 The minimum is over every instantiation of the module (sort sizes, theory and

@@ -102,7 +102,8 @@ def TraceDischarger.fromAssertion (numTransitions : Nat) (isExpectedSat : Bool)
     (vcStatement : VCStatement) (dischargerId : DischargerIdentifier)
     (ch : Std.Channel (ManagerNotification VCMetadata SmtResult))
     (_cancelTk? : Option IO.CancelToken := none) : CommandElabM (Discharger SmtResult) := do
-  let smtTactic ← `(term| by veil_bmc)
+  -- A trace or a counterexample is read from the solver's model, which only SMT gives.
+  let smtTactic ← `(term| by set_option veil.solver "smt" in veil_bmc)
   Discharger.fromTermWith smtTactic vcStatement dischargerId ch
     (traceLabel := "trace discharger") fun smtCh data time =>
     -- Trace queries don't require the elaborated witness to be complete — the
