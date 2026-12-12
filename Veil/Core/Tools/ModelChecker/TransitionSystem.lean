@@ -69,6 +69,112 @@ theorem reachable_inclusion (sys : RelationalTransitionSystem ρ σ l) (sys' : R
   | init s has hinit => apply reachable.init _ (hass_implies r has) (hinit_implies r s hinit)
   | step s s' h2 hn ih => apply reachable.step ; apply ih ; apply hnext_implies ; assumption
 
+
+/-- Reachability in exactly `n` steps, indexed by background theory. -/
+inductive reachableIn (sys : RelationalTransitionSystem ρ σ l) (th : ρ) : Nat → σ → Prop where
+  | init : ∀ (s : σ), sys.assumptions th → sys.init th s → sys.reachableIn th 0 s
+  | step : ∀ (n : Nat) (s s' : σ), sys.reachableIn th n s → sys.next th s s' → sys.reachableIn th (n + 1) s'
+
+theorem reachableIn_zero_iff (sys : RelationalTransitionSystem ρ σ l) (th : ρ) (s : σ) :
+    sys.reachableIn th 0 s ↔ sys.assumptions th ∧ sys.init th s := by
+  constructor
+  · intro h; cases h with
+    | init _ has hinit => exact ⟨has, hinit⟩
+  · intro ⟨has, hinit⟩; exact .init s has hinit
+
+/-- The unrolling lemma: a run of `n + 1` steps is a run of `n` steps and one more step. -/
+theorem reachableIn_succ_iff (sys : RelationalTransitionSystem ρ σ l) (th : ρ) (n : Nat) (s' : σ) :
+    sys.reachableIn th (n + 1) s' ↔ ∃ s, sys.reachableIn th n s ∧ sys.next th s s' := by
+  constructor
+  · intro h; cases h with
+    | step _ s _ hs hn => exact ⟨s, hs, hn⟩
+  · intro ⟨s, hs, hn⟩; exact .step n s s' hs hn
+
+theorem reachableIn_reachable (sys : RelationalTransitionSystem ρ σ l) (th : ρ) (n : Nat) (s : σ)
+    (h : sys.reachableIn th n s) : sys.reachable th s := by
+  induction h with
+  | init s has hinit => exact .init s has hinit
+  | step _ s s' _ hn ih => exact .step s s' ih hn
+
+theorem reachable_iff_exists_reachableIn (sys : RelationalTransitionSystem ρ σ l) (th : ρ) (s : σ) :
+    sys.reachable th s ↔ ∃ n, sys.reachableIn th n s := by
+  constructor
+  · intro h
+    induction h with
+    | init s has hinit => exact ⟨0, .init s has hinit⟩
+    | step s s' _ hn ih =>
+      let ⟨n, hs⟩ := ih
+      exact ⟨n + 1, .step n s s' hs hn⟩
+  · intro ⟨n, h⟩; exact sys.reachableIn_reachable th n s h
+
+/-- A path of exactly `n` steps from `s` to `s'`, indexed by background theory. Unlike
+`reachableIn`, it starts anywhere, not in an initial state. -/
+inductive stepsIn (sys : RelationalTransitionSystem ρ σ l) (th : ρ) : σ → Nat → σ → Prop where
+  | refl : ∀ (s : σ), sys.stepsIn th s 0 s
+  | step : ∀ (n : Nat) (s s' s'' : σ), sys.next th s s' → sys.stepsIn th s' n s'' →
+      sys.stepsIn th s (n + 1) s''
+
+theorem stepsIn_zero_iff (sys : RelationalTransitionSystem ρ σ l) (th : ρ) (s s' : σ) :
+    sys.stepsIn th s 0 s' ↔ s' = s := by
+  constructor
+  · intro h; cases h; rfl
+  · intro h; subst h; exact .refl _
+
+/-- A path of `n + 1` steps is a step and a path of `n` steps. -/
+theorem stepsIn_succ_iff (sys : RelationalTransitionSystem ρ σ l) (th : ρ) (n : Nat) (s s'' : σ) :
+    sys.stepsIn th s (n + 1) s'' ↔ ∃ s', sys.next th s s' ∧ sys.stepsIn th s' n s'' := by
+  constructor
+  · intro h; cases h with
+    | step _ _ s' _ hn hs => exact ⟨s', hn, hs⟩
+  · intro ⟨s', hn, hs⟩; exact .step n s s' s'' hn hs
+
+/-- A path of `n` steps followed by one more step is a path of `n + 1` steps. -/
+theorem stepsIn_snoc (sys : RelationalTransitionSystem ρ σ l) (th : ρ) {n : Nat} {s s' s'' : σ}
+    (h : sys.stepsIn th s n s') (hn : sys.next th s' s'') : sys.stepsIn th s (n + 1) s'' := by
+  induction h with
+  | refl s => exact .step 0 s s'' s'' hn (.refl s'')
+  | step n s s₁ _ hn₁ _ ih => exact .step (n + 1) s s₁ s'' hn₁ (ih hn)
+
+/-- A state is reachable in `n` steps exactly when a path of `n` steps leads to it from an initial
+state. -/
+theorem reachableIn_iff_stepsIn (sys : RelationalTransitionSystem ρ σ l) (th : ρ) (n : Nat) (s : σ) :
+    sys.reachableIn th n s ↔ ∃ s₀, sys.assumptions th ∧ sys.init th s₀ ∧ sys.stepsIn th s₀ n s := by
+  constructor
+  · intro h
+    induction h with
+    | init s has hinit => exact ⟨s, has, hinit, .refl s⟩
+    | step n s s' _ hn ih =>
+      obtain ⟨s₀, has, hinit, hs⟩ := ih
+      exact ⟨s₀, has, hinit, sys.stepsIn_snoc th hs hn⟩
+  · intro ⟨s₀, has, hinit, hs⟩
+    suffices ∀ k s₁, sys.reachableIn th k s₁ → ∀ {m s}, sys.stepsIn th s₁ m s →
+        sys.reachableIn th (k + m) s by simpa using this 0 s₀ (.init s₀ has hinit) hs
+    intro k s₁ hr m s hs
+    induction hs generalizing k with
+    | refl => exact hr
+    | step m s₁ s₂ _ hn _ ih =>
+      have := ih (k + 1) (.step k s₁ s₂ hr hn)
+      rwa [Nat.add_assoc, Nat.add_comm 1 m] at this
+
+/-- The padding lemma: a path of `n` steps from `s` to `s'`, as the states `f 0 … f n` it visits,
+followed by stutters that stay in `s'`. -/
+theorem stepsIn_padded (sys : RelationalTransitionSystem ρ σ l) (th : ρ) {n : Nat} {s s' : σ}
+    (h : sys.stepsIn th s n s') :
+    ∃ f : Nat → σ, f 0 = s ∧ (∀ i < n, sys.next th (f i) (f (i + 1))) ∧ ∀ m, n ≤ m → f m = s' := by
+  induction h with
+  | refl s => exact ⟨fun _ => s, rfl, fun _ h => absurd h (Nat.not_lt_zero _), fun _ _ => rfl⟩
+  | step n s s₁ s₂ hn _ ih =>
+    obtain ⟨f, hf0, hsteps, hend⟩ := ih
+    refine ⟨fun i => if i = 0 then s else f (i - 1), rfl, ?_, ?_⟩
+    · intro i hi
+      cases i with
+      | zero => simpa [hf0] using hn
+      | succ i => simpa using hsteps i (by omega)
+    · intro m hm
+      have : m ≠ 0 := by omega
+      simp only [this, ite_false]
+      exact hend (m - 1) (by omega)
+
 end RelationalTransitionSystem
 
 /-- An enumerable transition system that tracks execution outcomes including
