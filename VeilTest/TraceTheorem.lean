@@ -68,18 +68,19 @@ info: 'TraceTheorem.no_flag_in_0_trusted' depends on axioms: [propext, sorryAx, 
 
 /-! ## `sat trace … by` -/
 
-/-- warning: declaration uses `sorry` -/
-#guard_msgs in
+-- The theorem states that the trace exists. Here it is proved by giving the trace by hand.
 sat trace [flag_in_1] {
   set_flag
   assert flag
-} by sorry
+} by
+  refine ⟨ActionTag_IndT, inferInstance, ActionTag_IndT.set_flag, {}, ⟨false⟩, ⟨true⟩, ?_⟩
+  simp [nextSimp, invSimp]
+  exact ⟨rfl, rfl⟩
 
--- The theorem states that the trace does *not* exist.
 /--
-info: TraceTheorem.flag_in_1 (ActionTag : Type) (__veil_tag : ActionTag_EnumClass ActionTag) (_tr1_tag : ActionTag)
-  (th : Theory) (st0 st1 : State FieldAbstractType) :
-  ¬((relationalTransitionSystem.assumptions th ∧ relationalTransitionSystem.init th st0) ∧
+info: TraceTheorem.flag_in_1 :
+  ∃ ActionTag __veil_tag _tr1_tag th st0 st1,
+    (relationalTransitionSystem.assumptions th ∧ relationalTransitionSystem.init th st0) ∧
       (_tr1_tag = ActionTag_EnumClass.set_flag ∧ relationalTransitionSystem.tr th st0 (veil_term% Label.set_flag) st1) ∧
         (fun th st =>
             Theory.casesOn (readFrom th)
@@ -87,9 +88,20 @@ info: TraceTheorem.flag_in_1 (ActionTag : Type) (__veil_tag : ActionTag_EnumClas
                 have flag := FieldRepresentation.get flag_conc;
                 have χ := FieldAbstractType;
                 flag = true))
-          th st1)
+          th st1
 -/
 #guard_msgs in
 #check flag_in_1
+
+/-- info: 'TraceTheorem.flag_in_1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms flag_in_1
+
+-- A `sat trace` with no proof is still checked by the solver.
+#guard_msgs(drop warning, drop info) in
+sat trace [flag_in_1_auto] {
+  set_flag
+  assert flag
+}
 
 end TraceTheorem

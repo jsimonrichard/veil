@@ -41,11 +41,18 @@ public meta section
     assert ¬ (leader L → le N L)
   }
 
-  -- Manual: generates a theorem for debugging
+  -- Manual: generates a theorem.
+  -- `unsat`: `∀ …, ¬ (init ∧ steps ∧ assertions)`, e.g. by `veil_bmc`.
+  unsat trace [no_early_leader] {
+    any 2 actions
+    assert (∃ l, leader l)
+  } by veil_bmc
+
+  -- `sat`: `∃ …, init ∧ steps ∧ assertions`, proved by giving the trace.
   sat trace [debug_trace] {
     send
     recv
-  } by { bmc_sat }
+  } by exact ⟨…⟩
   ```
 -/
 
@@ -379,13 +386,16 @@ def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `id
     let allBinders := (← collectModuleBinders mod) ++ actionTagBinders ++ finalState.binders.all
     let bracketedBinders := allBinders.map (·.1)
     let stateNames := stateIds.toArray
-    -- let explicitBinders := allBinders.map (·.2)
-    -- let binderNames := stateNames.map identToBinderIdent
+    let explicitBinders := allBinders.map (·.2)
+    let binderNames := stateNames.map identToBinderIdent
 
-    let assertion ← --if r.raw.isOfKind ``expected_unsat then
+    -- A proof given by the user proves the query's claim: for `sat`, that the trace exists.
+    -- Without a proof, the statement is the one the solver refutes, `∀ …, ¬ conj`, for both
+    -- kinds of query: `sat` expects a model and `unsat` expects none.
+    let assertion ← if isExpectedSat && pf.isSome then
+      `(∃ $[$explicitBinders]* ($(identToBinderIdent theoryId) : $theoryT) ($[$binderNames]* : $stateT), $conjunction)
+    else
       `(∀ $[$bracketedBinders]* ($theoryId:ident : $theoryT) ($[$stateNames]* : $stateT), ¬ $conjunction)
-    -- else
-      -- `(∃ $[$explicitBinders]* ($theoryId:ident : $theoryT) ($[$binderNames]* : $stateT), $conjunction)
 
     return (assertion, numTransitions, vcName)
 
