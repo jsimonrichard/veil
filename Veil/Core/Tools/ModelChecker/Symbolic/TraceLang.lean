@@ -471,44 +471,86 @@ structure TraceSearchResult where
   queries : Nat := 0
   unsatAnswers : Nat := 0
 
-/-- Search for a trace whose `any actions` segment has a length up to `veil.trace.maxSteps`, and,
-when `minimal`, shrink it to the shortest.
+/-- Ask whether a trace exists whose `any actions` segment has at most `k` steps: the segment is
+unrolled to `k` slots that are each a step or a stutter, so one query covers every length up to `k`
+(`RelationalTransitionSystem.exists_paddedRun_iff`). Returns the statement asked, `∀ …, ¬ conj`. -/
+def askTraceBound (mod : Module) (spec : TraceSpec) (k : Nat) : TermElabM (Expr × TraceQueryAnswer) := do
+  let (stmt, numTransitions) ← mkTraceStatement mod (unrollTraceSpec spec k true) false
+  let e ← elabTraceStatement stmt
+  return (e, ← runTraceQuery e numTransitions)
 
-Every query unrolls the segment to `k` slots that are each a step or a stutter, so it covers every
-length up to `k` (`RelationalTransitionSystem.exists_paddedRun_iff`). The bound starts at
-`veil.trace.initialSteps` and doubles until a trace is found.
+/-- The slot number of the first slot of the `any actions` segment. -/
+def segmentStart (spec : TraceSpec) : Nat :=
+  1 + ((spec.takeWhile (!· matches .anyActions)).flatMap expandTraceLine
+    |>.filter (!· matches .assertion _) |>.length)
 
-Shrinking keeps a trace of `hi` steps and the fact that none has fewer than `lo` (an unsatisfiable
-query at `lo - 1`, possibly from the doubling). It asks for at most `b` steps, with `lo ≤ b < hi`:
-a trace (of at most `b` steps) lowers `hi`, and none raises `lo` to `b + 1`. When they meet, the last
-unsatisfiable query, at `hi - 1`, is the proof that the trace is the shortest. `veil.trace.shrink`
-picks `b`. With `"linear"`, `b = hi - 1`: a single unsatisfiable query, but as many satisfiable ones
-as steps the first trace has too many. With `"binary"`, the first `b` is also `hi - 1`, which settles
-the common case of a first trace that is already the shortest with one query; if that finds a
-shorter trace, `b` is halfway between `lo` and `hi` from then on. -/
-def searchTrace (mod : Module) (spec : TraceSpec) (minimal : Bool) : TermElabM TraceSearchResult := do
-  let opts ← getOptions
-  let maxSteps := veil.trace.maxSteps.get opts
-  let binary ← match veil.trace.shrink.get opts with
+/-- What is known during a search: a trace with `steps.size` steps, and that none has fewer than `lo`
+(`lowerBound` is the unsatisfiable query at `lo - 1` with its proof). -/
+structure TraceSearchState where
+  found : VeilTrace
+  steps : Array Nat
+  lo : Nat := 0
+  lowerBound : Option (Expr × Expr) := none
+  queries : Nat := 0
+  unsatAnswers : Nat := 0
+
+/-- Shorten the trace of `st` to the shortest.
+
+It asks for at most `b` steps, with `lo ≤ b < hi` (`hi` the length of the trace): a trace (of at most
+`b` steps) lowers `hi`, and none raises `lo` to `b + 1`. When they meet, the last unsatisfiable query,
+at `hi - 1`, is the proof that the trace is the shortest. `veil.trace.shrink` picks `b`. With
+`"linear"`, `b = hi - 1`: a single unsatisfiable query, but as many satisfiable ones as steps the
+first trace has too many. With `"binary"`, the first `b` is also `hi - 1`, which settles the common
+case of a first trace that is already the shortest with one query; if that finds a shorter trace,
+`b` is halfway between `lo` and `hi` from then on. -/
+def shrinkTrace (mod : Module) (spec : TraceSpec) (st : TraceSearchState) :
+    TermElabM TraceSearchResult := do
+  let binary ← match veil.trace.shrink.get (← getOptions) with
     | "binary" => pure true
     | "linear" => pure false
     | v => throwError "veil.trace.shrink is \"{v}\"; its values are \"binary\" and \"linear\""
-  let first := 1 + ((spec.takeWhile (!· matches .anyActions)).flatMap expandTraceLine
-    |>.filter (!· matches .assertion _) |>.length)
+  let first := segmentStart spec
+  let mut st := st
+  let mut halve := false
+  while st.lo < st.steps.size do
+    let bound := if halve then (st.lo + st.steps.size - 1) / 2 else st.steps.size - 1
+    halve := binary
+    let (e, answer) ← askTraceBound mod spec bound
+    st := { st with queries := st.queries + 1 }
+    match answer with
+    | .sat tr =>
+      let steps ← segmentSteps tr first bound
+      trace[veil.trace.search] "at most {bound} steps: a trace with {steps.size}"
+      unless steps.size ≤ bound do
+        throwError "a query for at most {bound} steps returned a trace with {steps.size}"
+      st := { st with found := tr, steps }
+    | .unsat proof =>
+      trace[veil.trace.search] "at most {bound} steps: no trace"
+      st := { st with lo := bound + 1, lowerBound := some (e, proof),
+                      unsatAnswers := st.unsatAnswers + 1 }
+    | .failed reason => throwError "the query for at most {bound} steps failed: {reason}"
+  let minimality := if st.steps.size > 0 then st.lowerBound else none
+  if st.steps.size > 0 && minimality.isNone then
+    throwError "bug: the search for the shortest trace ended without a lower bound"
+  return { length := st.steps.size, found := st.found, steps := st.steps, minimality,
+           queries := st.queries, unsatAnswers := st.unsatAnswers }
+
+/-- Search for a trace whose `any actions` segment has a length up to `veil.trace.maxSteps`, and,
+when `minimal`, shrink it to the shortest (`shrinkTrace`). The bound starts at
+`veil.trace.initialSteps` and doubles until a trace is found; an unsatisfiable answer on the way is
+a lower bound for the shrinking. -/
+def searchTrace (mod : Module) (spec : TraceSpec) (minimal : Bool) : TermElabM TraceSearchResult := do
+  let opts ← getOptions
+  let maxSteps := veil.trace.maxSteps.get opts
+  let first := segmentStart spec
   let mut queries := 0
   let mut unsatAnswers := 0
-  -- No trace has fewer than `lo` steps; `lowerBound` is the query at `lo - 1` and its proof.
   let mut lo := 0
   let mut lowerBound : Option (Expr × Expr) := none
-  let ask (k : Nat) : TermElabM (Expr × TraceQueryAnswer) := do
-    let (stmt, numTransitions) ← mkTraceStatement mod (unrollTraceSpec spec k true) false
-    let e ← elabTraceStatement stmt
-    return (e, ← runTraceQuery e numTransitions)
-  -- Find a trace.
   let mut k := min (veil.trace.initialSteps.get opts) maxSteps
   let mut found : Option (VeilTrace × Array Nat) := none
   while found.isNone do
-    let (e, answer) ← ask k
+    let (e, answer) ← askTraceBound mod spec k
     queries := queries + 1
     match answer with
     | .sat tr =>
@@ -526,35 +568,20 @@ def searchTrace (mod : Module) (spec : TraceSpec) (minimal : Bool) : TermElabM T
       k := min (max (2 * k) 1) maxSteps
     | .failed reason => throwError "the query for at most {k} steps failed: {reason}"
   let some (tr, steps) := found | unreachable!
-  let mut tr := tr
-  let mut steps := steps
-  -- Shrink it.
-  if minimal then
-    let mut halve := false
-    while lo < steps.size do
-      let bound := if halve then (lo + steps.size - 1) / 2 else steps.size - 1
-      halve := binary
-      let (e, answer) ← ask bound
-      queries := queries + 1
-      match answer with
-      | .sat tr' =>
-        let steps' ← segmentSteps tr' first bound
-        trace[veil.trace.search] "at most {bound} steps: a trace with {steps'.size}"
-        unless steps'.size ≤ bound do
-          throwError "a query for at most {bound} steps returned a trace with {steps'.size}"
-        tr := tr'
-        steps := steps'
-      | .unsat proof =>
-        unsatAnswers := unsatAnswers + 1
-        trace[veil.trace.search] "at most {bound} steps: no trace"
-        lo := bound + 1
-        lowerBound := some (e, proof)
-      | .failed reason => throwError "the query for at most {bound} steps failed: {reason}"
-  let minimality := if minimal && steps.size > 0 then lowerBound else none
-  if minimal && steps.size > 0 && minimality.isNone then
-    throwError "bug: the search for the shortest trace ended without a lower bound"
-  trace[veil.trace.search] "{queries} queries, {unsatAnswers} unsatisfiable"
-  return { length := steps.size, found := tr, steps, minimality, queries, unsatAnswers }
+  let st : TraceSearchState := { found := tr, steps, lo, lowerBound, queries, unsatAnswers }
+  let result ← if minimal then shrinkTrace mod spec st else
+    pure { length := steps.size, found := tr, steps, queries, unsatAnswers }
+  trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
+  return result
+
+/-- Prove `stmt` again with `veil.solver`, when it names a solver other than SMT (which gave `proof`):
+with `grind`, for example, the theorem needs no trust in SMT. `what` describes the statement. -/
+def reproveWithSolver (stmt proof : Expr) (what : MessageData) : TermElabM Expr := do
+  let solver := veil.solver.get (← getOptions)
+  if solver matches .smt then return proof
+  try proveByBmc stmt
+  catch ex => throwError "{what}, but `veil_bmc` with `veil.solver` {solver} could not prove it: \
+    {ex.toMessageData}"
 
 /-- The name of the action a step of a trace took. -/
 private def actionOfLabel (label : Expr) : Name :=
@@ -588,16 +615,11 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
   let mod ← getCurrentModule
   let (result, existence?, recheck) ← Command.runTermElabM fun _ => do
     let mut result ← searchTrace mod spec minimal
-    -- The search asks SMT, which gives the traces. The theorem follows `veil.solver`: with another
-    -- solver (e.g. `grind`, which needs no trust), its statement is proved again.
-    if let some (stmt, _) := result.minimality then
-      let solver := veil.solver.get (← getOptions)
-      unless solver matches .smt do
-        let proof ← try proveByBmc stmt
-          catch ex => throwError "no trace has fewer than {result.length} \
-            {if result.length == 1 then "step" else "steps"} in `any actions`, \
-            but `veil_bmc` with `veil.solver` {solver} could not prove it: {ex.toMessageData}"
-        result := { result with minimality := some (stmt, proof) }
+    -- The search asks SMT, which gives the traces. The theorem follows `veil.solver`.
+    if let some (stmt, proof) := result.minimality then
+      let proof ← reproveWithSolver stmt proof m!"no trace has fewer than {result.length} \
+        {if result.length == 1 then "step" else "steps"} in `any actions`"
+      result := { result with minimality := some (stmt, proof) }
     let existence? ← name.mapM fun _ => do
       return (← mkTraceStatement mod (unrollTraceSpec spec result.length false) true).1
     let recheck ← recheckCommand name spec result.found result.steps
@@ -621,6 +643,48 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
     Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
     Re-check with:\n{recheck}"
 
+/-- Elaborate `unsat trace [name] (minimal)? { … any actions … }`: one query unrolls `any actions` to
+`veil.trace.maxSteps` slots, each a step or a stutter, so it covers every length up to that bound.
+Unsatisfiable: add the theorem `name`, that no such trace exists. Satisfiable: report the
+counterexample, shortened to the shortest with `minimal`. -/
+def elabTraceRefute (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
+    CommandElabM Unit := do
+  let stx ← getRef
+  let mod ← getCurrentModule
+  let maxSteps := veil.trace.maxSteps.get (← getOptions)
+  let outcome ← Command.runTermElabM fun _ => do
+    let (stmt, answer) ← askTraceBound mod spec maxSteps
+    match answer with
+    | .unsat proof =>
+      trace[veil.trace.search] "at most {maxSteps} steps: no trace"
+      let proof ← reproveWithSolver stmt proof
+        m!"no trace has at most {maxSteps} steps in `any actions`"
+      return Sum.inl (stmt, proof)
+    | .sat tr =>
+      let steps ← segmentSteps tr (segmentStart spec) maxSteps
+      trace[veil.trace.search] "at most {maxSteps} steps: a trace with {steps.size}"
+      let st : TraceSearchState := { found := tr, steps, queries := 1 }
+      let result ← if minimal then shrinkTrace mod spec st else
+        pure { length := steps.size, found := tr, steps, queries := 1 }
+      trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
+      return Sum.inr (result, ← recheckCommand none spec result.found result.steps)
+    | .failed reason => throwError "the query for at most {maxSteps} steps failed: {reason}"
+  match outcome with
+  | .inl (stmt, proof) =>
+    let mut declMsg := ""
+    if let some n := name then
+      liftCoreM <| addDecl <| .thmDecl
+        { name := (← getCurrNamespace) ++ n, levelParams := [], «type» := stmt, value := proof }
+      declMsg := s!" ({n})"
+    logInfoAt stx m!"No trace with at most {maxSteps} steps in `any actions`{declMsg}."
+  | .inr (result, recheck) =>
+    let logViolation := if veil.violationIsError.get (← getOptions) then logErrorAt stx else logInfoAt stx
+    let stepsWord := if result.length == 1 then "step" else "steps"
+    let shortest := if minimal then ", the shortest" else ""
+    logViolation m!"Counterexample with {result.length} {stepsWord} in `any actions`{shortest}. \
+      Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
+      Re-check with:\n{recheck}"
+
 /-- Elaborate the trace command at the current ref. Its widget shows the result while the solver
 runs, through `withStreamingInfo`, so the elaborator that calls this is `@[incremental]`. -/
 def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `ident))
@@ -636,10 +700,12 @@ def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `id
 
   let parsedSpec ← parseTraceSpec spec
   if parsedSpec.any (· matches .anyActions) then
-    unless isExpectedSat do throwError "`any actions` is only supported in `sat trace`"
     if pf.isSome then
-      throwError "`sat trace` with `any actions` proves its own theorems; remove the proof"
-    return ← elabTraceSearch (name.map (·.getId)) minimal parsedSpec
+      throwError "a trace with `any actions` proves its own theorems; remove the proof"
+    if isExpectedSat then
+      return ← elabTraceSearch (name.map (·.getId)) minimal parsedSpec
+    else
+      return ← elabTraceRefute (name.map (·.getId)) minimal parsedSpec
   if minimal then throwError "`minimal` needs an `any actions` segment"
 
   -- Build the trace specification

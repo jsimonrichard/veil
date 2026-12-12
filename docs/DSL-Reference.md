@@ -702,6 +702,29 @@ The minimum is over every instantiation of the module (sort sizes, theory and
 typeclass instances) that the trace's assertions allow. To get the minimum for
 one particular configuration, pin it down with assertions on the initial state.
 
+In an `unsat trace`, `any actions` means every length up to
+`veil.trace.maxSteps`, checked by a single query (so set the bound you want: the
+default, 64, is a large query):
+
+```lean
+set_option veil.trace.maxSteps 6 in
+unsat trace [one_leader_up_to_6] {
+  any actions
+  assert (∃ n₁ n₂, n₁ ≠ n₂ ∧ leader n₁ ∧ leader n₂)
+}
+```
+
+If no such trace exists, the named trace adds the theorem `one_leader_up_to_6`.
+Otherwise Veil reports the counterexample, shortened to the shortest one with
+`minimal`.
+
+With `veil.smt.trust false`, the solver's proof of this query is reconstructed
+in Lean and the theorem is checked by the kernel, and that check grows much
+faster than the query: on the ring above, 4 steps take a few seconds, while at 6
+steps the kernel exhausts more than 10 GB. Keep the bound small there, or prove
+the property for traces of every length with an invariant
+(`#check_invariants`).
+
 `set_option trace.veil.trace.search true` shows the queries of the search.
 
 #### Checking Temporal Properties

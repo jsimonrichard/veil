@@ -109,12 +109,12 @@ sat trace {
   any actions
 }
 
-/-- error: `any actions` is only supported in `sat trace` -/
+/-- error: a trace with `any actions` proves its own theorems; remove the proof -/
 #guard_msgs in
-unsat trace {
+sat trace [with_proof] {
   any actions
   assert flag
-}
+} by sorry
 
 /--
 error: the query for at most 8 steps failed: the solver found a trace, but it could not be read from the model: injected failure, veil.trace.debug.failDecode
