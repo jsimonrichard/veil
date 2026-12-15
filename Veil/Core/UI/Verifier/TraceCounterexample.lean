@@ -299,13 +299,21 @@ def buildTraceFromModel (model : Model) (mod : Module) (numTransitions : Nat)
   -- Build Label type
   let labelType ← mkAppM (mod.name ++ `Label) sortArgs
 
-  -- Build Label expressions for each transition
-  let defaultLabel := mkAppOptM ``default #[some labelType, none]
+  -- Build Label expressions for each transition. Every transition of a trace query states
+  -- `_tr{i}_tag = __veil_tag.<action>` (alone or in a disjunction, also in a stutter slot), so the
+  -- query declares the tag and the model gives it a value: a tag or action that cannot be read
+  -- means the decoding is wrong, and a default label would show a step the solver did not take.
+  -- The action's arguments may be missing legitimately (see *Values missing from a model*).
   let labelExprs ← (Array.range numTransitions).mapM fun i => do
     let trIdx := i + 1  -- Tags are 1-indexed (_tr1_tag, _tr2_tag, ...)
-    let some tagExpr := transitionTags[trIdx]? | defaultLabel
-    let some (actionName, _tagValue) ← resolveActionFromTag model.ctx tagExpr tagToAction | defaultLabel
-    let some labelExpr ← buildLabelFromAction mod sortArgs actionName trIdx specificParams anyActionParams enumAdapts | defaultLabel
+    let tagName := s!"_tr{trIdx}_tag"
+    let some tagExpr := transitionTags[trIdx]?
+      | throwError "the solver's model gives no value for `{tagName}`"
+    let some (actionName, _tagValue) ← resolveActionFromTag model.ctx tagExpr tagToAction
+      | throwError "the solver's model gives `{tagName}` a value that is the tag of no action"
+    let some labelExpr ← buildLabelFromAction mod sortArgs actionName trIdx specificParams anyActionParams enumAdapts
+      | throwError "the solver's model gives `{tagName}` the tag of `{actionName}`, which is not \
+          an action of module `{mod.name}`"
     pure labelExpr
 
   return {
