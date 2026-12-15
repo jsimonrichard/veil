@@ -180,6 +180,14 @@ register_option veil.trace.shrink : String := {
   can take as many satisfiable ones as the trace has steps."
 }
 
+register_option veil.trace.findShortestCounterexample : Bool := {
+  defValue := true
+  descr := "Whether a failing `unsat trace` with `any actions` or `any n or fewer actions` reports \
+  the shortest counterexample. Shortening it asks the solver a few more queries (as \
+  `veil.trace.shrink` says), only once the claim has failed; they prove no theorem, so they \
+  trust the solver whatever `veil.smt.trust` says."
+}
+
 register_option veil.trace.debug.failDecode : Bool := {
   defValue := false
   descr := "For tests: make reading a trace out of a satisfiable symbolic trace query's model \

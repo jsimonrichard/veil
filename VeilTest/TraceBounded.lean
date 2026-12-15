@@ -150,7 +150,7 @@ sat trace {
 }
 -/
 #guard_msgs in
-unsat trace minimal {
+unsat trace {
   any 3 or fewer actions
   assert (stage = 1)
   any 3 or fewer actions

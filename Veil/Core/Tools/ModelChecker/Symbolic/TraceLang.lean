@@ -724,15 +724,15 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
     {minimalityMsg}. Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
     {traceText}\nRe-check with:\n{recheck}"
 
-/-- Elaborate `unsat trace [name] (minimal)? { … }` with segments: one query unrolls each segment to
-its cap in slots, each a step or a stutter, so it covers every length within the caps.
-Unsatisfiable: add the theorem `name`, that no such trace exists. Satisfiable: report the
-counterexample, shortened to the shortest with `minimal`. -/
-def elabTraceRefute (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
-    CommandElabM Unit := do
+/-- Elaborate `unsat trace [name] { … }` with segments: one query unrolls each segment to its cap in
+slots, each a step or a stutter, so it covers every length within the caps. Unsatisfiable: add the
+theorem `name`, that no such trace exists. Satisfiable: report the counterexample, shortened to the
+shortest with `veil.trace.findShortestCounterexample`. -/
+def elabTraceRefute (name : Option Name) (spec : TraceSpec) : CommandElabM Unit := do
   let stx ← getRef
   let mod ← getCurrentModule
   let maxSteps := veil.trace.maxSteps.get (← getOptions)
+  let shortest := veil.trace.findShortestCounterexample.get (← getOptions)
   let caps := segmentCaps spec maxSteps
   let limit := caps.foldl (· + ·) 0
   let bounds := boundsDesc spec maxSteps
@@ -747,8 +747,10 @@ def elabTraceRefute (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
       let steps ← segmentSteps tr spec slots
       trace[veil.trace.search] "at most {limit} steps: a trace with {totalSteps steps}"
       let st : TraceSearchState := { found := tr, steps, queries := 1 }
-      let result ← if minimal then shrinkTrace mod spec caps st else
-        pure { length := totalSteps steps, found := tr, steps, queries := 1 }
+      -- The shortening proves no theorem, so its unsatisfiable answers need no proof.
+      let result ← if shortest then
+          withOptions (veil.smt.trust.set · true) <| shrinkTrace mod spec caps st
+        else pure { length := totalSteps steps, found := tr, steps, queries := 1 }
       trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
       return Sum.inr (result, ← recheckCommand none spec result.found result.steps,
         ← traceDisplay result.found false)
@@ -765,9 +767,9 @@ def elabTraceRefute (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
     showTraceWidget stx traceJson
     let logViolation := if veil.violationIsError.get (← getOptions) then logErrorAt stx else logInfoAt stx
     let stepsWord := if result.length == 1 then "step" else "steps"
-    let shortest := if minimal then ", the shortest" else ""
+    let shortestMsg := if shortest then ", the shortest" else ""
     logViolation m!"Counterexample with {result.length} {stepsWord} in {segmentsDesc spec}\
-      {shortest}. Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
+      {shortestMsg}. Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
       {traceText}\nRe-check with:\n{recheck}"
 
 /-- Elaborate the trace command at the current ref. Its widget shows the result while the solver
@@ -784,6 +786,9 @@ def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `id
   let isExpectedSat := r.raw.isOfKind ``expected_sat
 
   let parsedSpec ← parseTraceSpec spec
+  if minimal && !isExpectedSat then
+    throwError "`minimal` applies to `sat trace`; a failing `unsat trace` reports the shortest \
+      counterexample unless `veil.trace.findShortestCounterexample` is false"
   if parsedSpec.any (·.isSegment) then
     if pf.isSome then
       throwError "a trace with `any actions` or `any n or fewer actions` proves its own \
@@ -791,7 +796,7 @@ def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `id
     if isExpectedSat then
       return ← elabTraceSearch (name.map (·.getId)) minimal parsedSpec
     else
-      return ← elabTraceRefute (name.map (·.getId)) minimal parsedSpec
+      return ← elabTraceRefute (name.map (·.getId)) parsedSpec
   if minimal then throwError "`minimal` needs an `any actions` or `any n or fewer actions` line"
 
   -- Build the trace specification

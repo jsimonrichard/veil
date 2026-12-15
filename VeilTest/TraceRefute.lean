@@ -6,7 +6,8 @@ public import Veil
 `unsat trace [n] { … any actions … }` asks one query with `any actions`
 unrolled to `veil.trace.maxSteps` slots, each a step or a stutter: no trace of
 any length up to that bound reaches the assertions. The theorem `n` states it.
-A counterexample is reported, and with `minimal` shortened to the shortest.
+A counterexample is reported, shortened to the shortest unless
+`veil.trace.findShortestCounterexample` is false.
 -/
 
 veil module TraceRefute
@@ -81,7 +82,7 @@ sat trace {
 -/
 #guard_msgs in
 set_option veil.trace.maxSteps 4 in
-unsat trace [flag_never_set] minimal {
+unsat trace [flag_never_set] {
   any actions
   assert flag
 }
@@ -89,6 +90,47 @@ unsat trace [flag_never_set] minimal {
 /-- error: Unknown identifier `flag_never_set` -/
 #guard_msgs in
 #check flag_never_set
+
+-- Without shortening: the first counterexample the solver gives, from a single query. At most 3
+-- steps leaves only the 3-step one.
+/--
+error: Counterexample with 3 steps in `any actions`. Solver queries: 1, unsatisfiable: 0.
+  State 0 (via init):
+    stage = 0
+    flag = false
+  State 1 (via advance):
+    stage = 1
+    flag = false
+  State 2 (via advance):
+    stage = 2
+    flag = false
+  State 3 (via set_flag):
+    stage = 2
+    flag = true
+Re-check with:
+sat trace {
+  advance
+  advance
+  set_flag
+  assert flag
+}
+-/
+#guard_msgs in
+set_option veil.trace.findShortestCounterexample false in
+set_option veil.trace.maxSteps 3 in
+unsat trace {
+  any actions
+  assert flag
+}
+
+/--
+error: `minimal` applies to `sat trace`; a failing `unsat trace` reports the shortest counterexample unless `veil.trace.findShortestCounterexample` is false
+-/
+#guard_msgs in
+unsat trace minimal {
+  any 3 or fewer actions
+  assert flag
+}
 
 -- A prefix before `any actions`: from a state with the flag set, it stays set.
 /-- info: No trace with at most 3 steps in `any actions` (flag_stays). -/

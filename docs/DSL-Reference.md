@@ -726,8 +726,11 @@ unsat trace [one_leader_up_to_6] {
 ```
 
 If no such trace exists, the named trace adds the theorem `one_leader_up_to_6`.
-Otherwise Veil reports the counterexample, shortened to the shortest one with
-`minimal`.
+Otherwise Veil reports the counterexample, shortened to the shortest one. That
+takes a few more queries, only once the claim has failed, and they trust the
+solver, since they prove nothing; `set_option
+veil.trace.findShortestCounterexample false` reports the first counterexample
+instead. (`minimal` is for `sat trace`, where it adds a theorem.)
 
 With `veil.smt.trust false`, the solver's proof of this query is reconstructed
 in Lean and the theorem is checked by the kernel, and that check grows much

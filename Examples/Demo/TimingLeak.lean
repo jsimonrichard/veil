@@ -230,7 +230,8 @@ unsat trace [no_stale_read] {
   assert (retired reader ∧ ∃ c, modified c)
 }
 
-/-! A counterexample is reported, shortest first with `minimal`. Here the claim
+/-! A counterexample is reported, the shortest one (unless
+`veil.trace.findShortestCounterexample` is false). Here the claim
 that the load never retires at all is false, and the shortest execution that
 refutes it has 2 steps. -/
 
@@ -269,7 +270,7 @@ sat trace {
 -/
 #guard_msgs in
 set_option veil.trace.maxSteps 6 in
-unsat trace minimal {
+unsat trace {
   any actions
   assert (retired reader)
 }
