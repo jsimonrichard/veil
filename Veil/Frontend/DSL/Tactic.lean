@@ -16,6 +16,7 @@ private def mkVeilSmtTactic : TacticM (TSyntax `tactic) := do
   let trustEnabled := veil.smt.trust.get opts
   let fmfValue := if fmfEnabled then "true" else "false"
   let trustSmt := mkIdent <| if trustEnabled then ``true else ``false
+  let stepTheorems := mkIdent <| if veil.smt.stepTheorems.get opts then ``true else ``false
   let embedBool := mkIdent <| if trustEnabled then ``false else ``true
   let solverOptions ← `(term| [("finite-model-find", $(Syntax.mkStrLit fmfValue)), ("nl-ext-tplanes", "true"), ("enum-inst-interleave", "true")])
   let smtTac ← `(tactic|
@@ -23,6 +24,7 @@ private def mkVeilSmtTactic : TacticM (TSyntax `tactic) := do
     smt
       ($(mkIdent `trust):ident := $trustSmt:ident)
       ($(mkIdent `embedBool):ident := $embedBool:ident)
+      ($(mkIdent `stepTheorems):ident := $stepTheorems:ident)
       ($(mkIdent `model):ident := $(mkIdent ``true))
       ($(mkIdent `timeout):ident := $(mkIdent ``Option.some) $(quote timeout))
       ($(mkIdent `extraSolverOptions):ident := $solverOptions)

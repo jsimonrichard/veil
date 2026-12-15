@@ -154,6 +154,13 @@ register_option veil.smt.trust : Bool := {
   If false, `veil_smt` asks the SMT backend to reconstruct Lean proofs."
 }
 
+register_option veil.smt.stepTheorems : Bool := {
+  defValue := false
+  descr := "When `veil.smt.trust` is false, whether each step of the reconstructed proof becomes \
+  a theorem, so that the kernel checks them one by one. Large proofs need far less memory, but the \
+  proof is only valid in an environment with these theorems."
+}
+
 register_option veil.smt.timeout : Nat := {
   defValue := 60
   descr := "Timeout for the SMT solver in seconds. Default is 60 seconds."
