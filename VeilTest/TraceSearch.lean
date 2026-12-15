@@ -100,20 +100,38 @@ sat trace {
   assert (flag ∧ ¬ flag)
 }
 
-/-- error: `minimal` needs an `any actions` segment -/
+/-- error: `minimal` needs an `any actions` or `any n or fewer actions` line -/
 #guard_msgs in
 sat trace [no_segment] minimal {
   set_flag
 }
 
-/-- error: a trace can have at most one `any actions` -/
+-- Two `any actions` lines are two segments, each of at most `veil.trace.maxSteps` steps.
+/--
+info: Found a trace with 1 step in its `any` lines, and none shorter (two_segments_minimal). Solver queries: 2, unsatisfiable: 1.
+  State 0 (via init):
+    flag = false
+  State 1 (via set_flag):
+    flag = true
+Re-check with:
+sat trace [two_segments] {
+  assert (¬flag)
+  set_flag
+  assert flag
+}
+-/
 #guard_msgs in
-sat trace {
+set_option veil.trace.maxSteps 2 in
+sat trace [two_segments] minimal {
   any actions
+  assert (¬ flag)
   any actions
+  assert flag
 }
 
-/-- error: a trace with `any actions` proves its own theorems; remove the proof -/
+/--
+error: a trace with `any actions` or `any n or fewer actions` proves its own theorems; remove the proof
+-/
 #guard_msgs in
 sat trace [with_proof] {
   any actions
@@ -383,14 +401,14 @@ info: Found a trace with 3 steps in `any actions`, and none shorter (leader_elec
   State 0 (via init):
     leader = {}
     pending = {}
-  State 1 (via send(n=0, next=1)):
+  State 1 (via send(n=1, next=0)):
     leader = {}
-    pending = {(0, 1)}
-  State 2 (via recv(sender=0, n=1, next=0)):
+    pending = {(1, 0)}
+  State 2 (via recv(sender=1, n=0, next=1)):
     leader = {}
-    pending = {(0, 0)}
-  State 3 (via recv(sender=0, n=0, next=1)):
-    leader = {0}
+    pending = {(1, 1)}
+  State 3 (via recv(sender=1, n=1, next=0)):
+    leader = {1}
     pending = {}
 Re-check with:
 sat trace [leader_elected] {

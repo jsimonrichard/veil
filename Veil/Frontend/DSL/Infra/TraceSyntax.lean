@@ -16,13 +16,18 @@ scoped syntax (name := any_action) atomic("any" "action") : trace_line
 syntax traceAnyAction := any_action_star <|> any_action
 
 scoped syntax (name := traceAnyNActions) "any " num " actions": trace_line
-/-- Some number of steps, each by any action. The length is found by the solver; at most one
-per trace. -/
+/-- Some number of steps, each by any action, up to `veil.trace.maxSteps`. The solver picks the
+length. -/
 scoped syntax (name := traceAnyActions) atomic("any" "actions") : trace_line
+/-- At most `n` steps, each by any action. The solver picks the length. `or` and `fewer` are not
+reserved, so they stay usable as identifiers. -/
+scoped syntax (name := traceAnyNOrFewerActions) atomic("any " num &" or" &" fewer" " actions") :
+  trace_line
 
 scoped syntax (name := traceActionName) ident : trace_line
--- `any actions` before `any n actions`, which would consume `any`.
-syntax traceAction := (traceActionName <|> traceAnyAction <|> traceAnyActions <|> traceAnyNActions)
+-- `any actions` and `any n or fewer actions` before `any n actions`, which would consume `any n`.
+syntax traceAction := (traceActionName <|> traceAnyAction <|> traceAnyActions <|>
+  traceAnyNOrFewerActions <|> traceAnyNActions)
 
 scoped syntax (name := traceAssertion) "assert " term:max : trace_line
 

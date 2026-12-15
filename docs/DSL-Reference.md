@@ -669,27 +669,37 @@ theorems with `Elab.async false`, and a theorem written by hand needs
 
 ##### Traces of Unknown Length
 
-`any actions` stands for a number of steps the solver chooses (at most one
-`any actions` per trace). Veil searches up to `veil.trace.maxSteps` steps
-(default 64), and reports an error if there is no trace within that bound:
+`any n or fewer actions` stands for at most `n` steps, as many as the solver
+chooses, and `any actions` for at most `veil.trace.maxSteps` (default 64). A
+trace can have several of these lines, between its assertions and actions.
+Veil reports an error if there is no trace within their bounds:
 
 ```lean
 sat trace [leader_elected] minimal {
   any actions
   assert (∃ l, leader l)
 }
+
+sat trace [elected_then_quiet] {
+  any 4 or fewer actions
+  assert (∃ l, leader l)
+  any 2 or fewer actions
+  assert (∀ n m, ¬ pending n m)
+}
 ```
 
-Each query unrolls `any actions` to `k` slots, each one step or one stutter
-(a slot that keeps the state), so it covers every length up to `k`. The bound
-starts at `veil.trace.initialSteps` (default 8; set it to a length you know,
-e.g. from `#model_check`) and doubles until a trace is found.
+Each query asks for at most `k` steps in all. It unrolls each of these lines to
+at most `k` slots, each one step or one stutter (a slot that keeps the state),
+so it covers every length up to `k`; when the slots could take more than `k`
+steps together, the query also bounds their number. The bound starts at
+`veil.trace.initialSteps` (default 8; set it to a length you know, e.g. from
+`#model_check`) and doubles until a trace is found.
 
 A named trace adds the theorem `leader_elected`: a trace exists with the length
 found, proved by replaying the trace (`veil_trace_witness`), not by trusting the
 solver. With `minimal`, Veil also shortens the trace until no shorter one
-exists, and adds `leader_elected_minimal`: no trace has fewer steps in
-`any actions`. To shorten the trace, it first asks for one step fewer, and if
+exists, and adds `leader_elected_minimal`: no trace has fewer steps in its
+`any` lines, counted together. To shorten the trace, it first asks for one step fewer, and if
 there is still a trace, halves the gap between the lengths known to have a
 trace and not to (`set_option veil.trace.shrink "linear"` keeps asking for one
 step fewer instead). That theorem comes from a single unsatisfiable query, trusted or
@@ -703,14 +713,14 @@ The minimum is over every instantiation of the module (sort sizes, theory and
 typeclass instances) that the trace's assertions allow. To get the minimum for
 one particular configuration, pin it down with assertions on the initial state.
 
-In an `unsat trace`, `any actions` means every length up to
-`veil.trace.maxSteps`, checked by a single query (so set the bound you want: the
-default, 64, is a large query):
+In an `unsat trace`, each of these lines means every length within its bound,
+all checked by a single query. Prefer `any n or fewer actions`, which states the
+bound in the trace; `any actions` takes `veil.trace.maxSteps`, whose default,
+64, makes a large query:
 
 ```lean
-set_option veil.trace.maxSteps 6 in
 unsat trace [one_leader_up_to_6] {
-  any actions
+  any 6 or fewer actions
   assert (∃ n₁ n₂, n₁ ≠ n₂ ∧ leader n₁ ∧ leader n₂)
 }
 ```

@@ -65,11 +65,13 @@ inductive TraceSpecLine
   | action : Name → TraceSpecLine
   | anyAction : TraceSpecLine
   | anyNActions : Nat → TraceSpecLine
-  /-- `any actions`: a number of steps the solver chooses. -/
+  /-- `any actions`: at most `veil.trace.maxSteps` steps, as many as the solver picks. -/
   | anyActions : TraceSpecLine
-  /-- One slot of an `any actions` segment unrolled to a bound: a step by any action, or a stutter
-  that keeps the state. -/
-  | anyActionOrStutter : TraceSpecLine
+  /-- `any n or fewer actions`: at most `n` steps, as many as the solver picks. -/
+  | anyNOrFewerActions : Nat → TraceSpecLine
+  /-- One slot of segment `segment` (see `segmentCaps`) unrolled: a step by any action, or a
+  stutter that keeps the state. -/
+  | anyActionOrStutter (segment : Nat) : TraceSpecLine
   | assertion : Term → TraceSpecLine
 deriving Inhabited, Repr
 
@@ -78,7 +80,8 @@ instance : ToString TraceSpecLine := ⟨fun
   | TraceSpecLine.anyAction => "any action"
   | TraceSpecLine.anyNActions n => s!"any {n} actions"
   | TraceSpecLine.anyActions => "any actions"
-  | TraceSpecLine.anyActionOrStutter => "any action or stutter"
+  | TraceSpecLine.anyNOrFewerActions n => s!"any {n} or fewer actions"
+  | TraceSpecLine.anyActionOrStutter j => s!"any action or stutter (segment {j})"
   | TraceSpecLine.assertion t => s!"assertion {t}"⟩
 
 abbrev TraceSpec := List TraceSpecLine
@@ -86,17 +89,18 @@ abbrev TraceSpec := List TraceSpecLine
 def parseTraceSpec [Monad m] [MonadError m] (stx : Syntax) : m TraceSpec := do
   match stx with
   | `(traceSpec| $[$ts]* ) => do
-    let mut ts ← ts.mapM fun t => match t with
+    let ts ← ts.mapM fun t => match t with
       | `(traceLine| any action) | `(traceLine| * ) => return TraceSpecLine.anyAction
       | `(traceLine| any actions) => return TraceSpecLine.anyActions
+      | `(traceLine| any $n:num or fewer actions) => do
+        if n.getNat < 1 then throwErrorAt stx "any {n} or fewer actions: n must be >= 1"
+        return TraceSpecLine.anyNOrFewerActions n.getNat
       | `(traceLine| any $n:num actions) => do
         if n.getNat < 2 then throwErrorAt stx "any {n} actions: n must be >= 2"
         return TraceSpecLine.anyNActions n.getNat
       | `(traceLine| assert $term) => return TraceSpecLine.assertion term
       | `(traceLine| $id:ident) => return TraceSpecLine.action id.raw.getId
       | _ => throwErrorAt stx "unsupported syntax"
-    if (ts.filter (· matches .anyActions)).size > 1 then
-      throwErrorAt stx "a trace can have at most one `any actions`"
     return ts.toList
   | _ => throwUnsupportedSyntax
 
@@ -191,8 +195,10 @@ structure TraceElabState where
   assertions : Array (TSyntax `term) := #[]
   /-- Accumulated binders -/
   binders : BinderAccum := {}
-  /-- The stutter flag of the previous slot, when it was a slot of an `any actions` segment. -/
-  prevStutter : Option Ident := none
+  /-- The segment and stutter flag of the previous slot, when it was a slot of a segment. -/
+  prevStutter : Option (Nat × Ident) := none
+  /-- The stutter flags of the slots so far. -/
+  stutters : Array Ident := #[]
 
 /-- Get current and next state, returning updated state list -/
 def TraceElabState.advance (s : TraceElabState) : Option (Ident × Ident × TraceElabState) :=
@@ -228,7 +234,7 @@ private def processTransition (ctx : TraceElabCtx) (curr next : Ident) (trIdx : 
     let (tagId, tagPair) ← mkTagBinder trIdx
     let (disjunction, paramBinders) ← mkAnyActionDisjunction ctx.mod ctx.rtsExpr ctx.theoryId curr next tagId trIdx
     return (disjunction, { params := paramBinders, tags := #[tagPair] })
-  | .anyActionOrStutter => do
+  | .anyActionOrStutter _ => do
     let (tagId, tagPair) ← mkTagBinder trIdx
     let (disjunction, paramBinders) ← mkAnyActionDisjunction ctx.mod ctx.rtsExpr ctx.theoryId curr next tagId trIdx
     let stutterId := stutterIdent trIdx
@@ -260,13 +266,16 @@ private def processLine (ctx : TraceElabCtx) (s : TraceElabState) : TraceSpecLin
     let (assertion, newBinders) ← processTransition ctx curr next s.trIdx line
     let mut assertions := s'.assertions.push assertion
     let mut prevStutter := none
-    if line matches .anyActionOrStutter then
+    let mut stutters := s'.stutters
+    if let .anyActionOrStutter seg := line then
       let stutter := stutterIdent s.trIdx
-      -- Stutters come last in the segment, so the steps of the trace are its first slots.
-      if let some prev := s.prevStutter then
-        assertions := assertions.push (← `(term| $prev = true → $stutter = true))
-      prevStutter := some stutter
-    return { s' with assertions, binders := s'.binders ++ newBinders, prevStutter }
+      -- Stutters come last in each segment, so the steps of a segment are its first slots.
+      if let some (prevSeg, prev) := s.prevStutter then
+        if prevSeg == seg then
+          assertions := assertions.push (← `(term| $prev = true → $stutter = true))
+      prevStutter := some (seg, stutter)
+      stutters := stutters.push stutter
+    return { s' with assertions, binders := s'.binders ++ newBinders, prevStutter, stutters }
 
 /-- Extract structured JSON trace from a discharger result (if SAT). -/
 private def extractTraceJson? (result : Option (DischargerResult SmtResult)) : Option Json :=
@@ -380,17 +389,70 @@ private def logTraceResults (stx : Syntax) (isExpectedSat : Bool) (vcName : Name
   if shouldHaveTrace isExpectedSat vcResult.status && traceJson?.isNone then
     logViolation "Could not extract trace JSON"; logDischargerErrors vcResult.timing.dischargers
 
-/-- Unroll the `any actions` segment of a trace spec to `k` slots: `k` steps by any action, or, with
-`stutter`, `k` slots that are each a step or a stutter. The other lines are expanded as usual. -/
-def unrollTraceSpec (spec : TraceSpec) (k : Nat) (stutter : Bool) : TraceSpec :=
-  spec.flatMap fun
-    | .anyActions => List.replicate k (if stutter then .anyActionOrStutter else .anyAction)
-    | line => expandTraceLine line
+/-! ## Segments
+
+A *segment* is an `any actions` or `any n or fewer actions` line: a number of steps, each by any
+action, that the solver picks, up to the segment's *cap* (`n`, or `veil.trace.maxSteps` for
+`any actions`). Segments are numbered from 0 in the order of their lines. -/
+
+/-- Whether `line` is a segment. -/
+def TraceSpecLine.isSegment : TraceSpecLine → Bool
+  | .anyActions | .anyNOrFewerActions _ => true
+  | _ => false
+
+/-- The cap of each segment of `spec`. -/
+def segmentCaps (spec : TraceSpec) (maxSteps : Nat) : Array Nat :=
+  spec.toArray.filterMap fun
+    | .anyActions => some maxSteps
+    | .anyNOrFewerActions n => some n
+    | _ => none
+
+/-- The segments of `spec`, as written: "`any actions`", or "its `any` lines" when there are
+several. -/
+def segmentsDesc (spec : TraceSpec) : String :=
+  match spec.filter (·.isSegment) with
+  | [.anyActions] => "`any actions`"
+  | [.anyNOrFewerActions n] => s!"`any {n} or fewer actions`"
+  | _ => "its `any` lines"
+
+/-- The bound each segment of `spec` puts on the trace, in order. -/
+def boundsDesc (spec : TraceSpec) (maxSteps : Nat) : String :=
+  ", then ".intercalate <| spec.filterMap fun
+    | .anyActions => some s!"at most {maxSteps} steps in `any actions`"
+    | .anyNOrFewerActions n => some s!"`any {n} or fewer actions`"
+    | _ => none
+
+/-- Unroll segment `j` of `spec` to `slots[j]` slots: with `stutter`, each a step by any action or a
+stutter, and otherwise a step by any action. The other lines are expanded as usual. -/
+def unrollTraceSpec (spec : TraceSpec) (slots : Array Nat) (stutter : Bool) : TraceSpec := Id.run do
+  let mut out : Array TraceSpecLine := #[]
+  let mut j := 0
+  for line in spec do
+    if line.isSegment then
+      let slot := if stutter then .anyActionOrStutter j else .anyAction
+      out := out ++ Array.replicate slots[j]! slot
+      j := j + 1
+    else
+      out := out ++ (expandTraceLine line).toArray
+  return out.toList
+
+/-- The first slot of each segment of `spec` unrolled to `slots`. -/
+def segmentStarts (spec : TraceSpec) (slots : Array Nat) : Array Nat := Id.run do
+  let mut starts := #[]
+  let mut next := 1
+  for line in spec do
+    if line.isSegment then
+      starts := starts.push next
+      next := next + slots[starts.size - 1]!
+    else if !(line matches .assertion _) then
+      next := next + (expandTraceLine line).length
+  return starts
 
 /-- The statement of a trace query over an expanded spec, with its number of transitions:
-`∃ …, conj` when `existential`, and otherwise `∀ …, ¬ conj`, the statement the solver refutes. -/
-def mkTraceStatement (mod : Module) (expandedSpec : TraceSpec) (existential : Bool) :
-    TermElabM (Term × Nat) := do
+`∃ …, conj` when `existential`, and otherwise `∀ …, ¬ conj`, the statement the solver refutes.
+With `maxSteps?`, the slots of the segments take at most that many steps in all. -/
+def mkTraceStatement (mod : Module) (expandedSpec : TraceSpec) (existential : Bool)
+    (maxSteps? : Option Nat := none) : TermElabM (Term × Nat) := do
   let numTransitions := expandedSpec.filter (!· matches .assertion _) |>.length
   let stateIds := (List.range (numTransitions + 1)).map fun i => mkIdent (Name.mkSimple s!"st{i}")
 
@@ -407,7 +469,13 @@ def mkTraceStatement (mod : Module) (expandedSpec : TraceSpec) (existential : Bo
   let initState : TraceElabState := { states := stateIds, assertions := #[initAssertion] }
   let finalState ← expandedSpec.foldlM (processLine ctx) initState
 
-  let conjunction ← repeatedAnd finalState.assertions
+  let mut assertions := finalState.assertions
+  if let some m := maxSteps? then
+    let steps ← finalState.stutters.mapM fun s => `(term| (if $s = true then 0 else 1))
+    let some first := steps[0]? | throwError "bug: a bound on the steps of a trace without stutters"
+    let total ← steps[1:].foldlM (fun acc t => `(term| $acc + $t)) first
+    assertions := assertions.push (← `(term| ($total : Nat) ≤ $(quote m)))
+  let conjunction ← repeatedAnd assertions
   let actionTagBinders ← if mod.actions.isEmpty then pure #[] else mkActionTagBinders
   let allBinders := (← collectModuleBinders mod) ++ actionTagBinders ++ finalState.binders.all
   let bracketedBinders := allBinders.map (·.1)
@@ -431,51 +499,56 @@ def elabTraceStatement (stmt : Term) : TermElabM Expr := do
     throwError "the statement of the trace query did not elaborate: {e}"
   return e
 
-/-- The slots of the `any actions` segment, numbered from `first`, that the trace `tr` takes a step
-in (the others are stutters), for a segment unrolled to `k` slots. -/
-def segmentSteps (tr : VeilTrace) (first k : Nat) : MetaM (Array Nat) := do
+/-- The slots of each segment that the trace `tr` takes a step in (the others stutter), for `spec`
+unrolled to `slots`. -/
+def segmentSteps (tr : VeilTrace) (spec : TraceSpec) (slots : Array Nat) :
+    MetaM (Array (Array Nat)) := do
   let stutter ← tr.stutters
-  let mut steps := #[]
-  for i in [first:first + k] do
-    match stutter[i]? with
-    | some true => pure ()
-    | some false => steps := steps.push i
-    | none => throwError "the solver's model gives no value for {stutterIdent i}"
-  return steps
+  (segmentStarts spec slots).zip slots |>.mapM fun (first, k) => do
+    let mut steps := #[]
+    for i in [first:first + k] do
+      match stutter[i]? with
+      | some true => pure ()
+      | some false => steps := steps.push i
+      | none => throwError "the solver's model gives no value for {stutterIdent i}"
+    return steps
 
-/-- The outcome of the search for the trace of a `sat trace` with `any actions`. -/
+/-- The number of steps of a trace, from the steps of each of its segments. -/
+def totalSteps (steps : Array (Array Nat)) : Nat := steps.foldl (· + ·.size) 0
+
+/-- The outcome of the search for the trace of a `sat trace` with segments. -/
 structure TraceSearchResult where
-  /-- The number of steps of the `any actions` segment. -/
+  /-- The number of steps of the segments, in all. -/
   length : Nat
   /-- The trace found. -/
   found : VeilTrace
-  /-- The slots of the segment that take a step. -/
-  steps : Array Nat
-  /-- The statement that no trace has a segment of fewer than `length` steps (a segment of at most
-  `length - 1` slots, each a step or a stutter), with its proof. -/
+  /-- The slots of each segment that take a step. -/
+  steps : Array (Array Nat)
+  /-- The statement that no trace has fewer than `length` steps in its segments, with its proof. -/
   minimality : Option (Expr × Expr) := none
   /-- The number of solver queries, and of those that were unsatisfiable. -/
   queries : Nat := 0
   unsatAnswers : Nat := 0
 
-/-- Ask whether a trace exists whose `any actions` segment has at most `k` steps: the segment is
-unrolled to `k` slots that are each a step or a stutter, so one query covers every length up to `k`
-(`RelationalTransitionSystem.exists_paddedRun_iff`). Returns the statement asked, `∀ …, ¬ conj`. -/
-def askTraceBound (mod : Module) (spec : TraceSpec) (k : Nat) : TermElabM (Expr × TraceQueryAnswer) := do
-  let (stmt, numTransitions) ← mkTraceStatement mod (unrollTraceSpec spec k true) false
+/-- Ask whether a trace exists with at most `m` steps in its segments, segment `j` taking at most
+`caps[j]`. Segment `j` is unrolled to `min caps[j] m` slots that are each a step or a stutter, so one
+query covers every length (`RelationalTransitionSystem.exists_paddedRun_iff`); when those slots
+could take more than `m` steps, the statement also bounds their steps by `m`. Returns the statement
+asked, `∀ …, ¬ conj`, and the slots of each segment. -/
+def askTraceBound (mod : Module) (spec : TraceSpec) (caps : Array Nat) (m : Nat) :
+    TermElabM (Expr × Array Nat × TraceQueryAnswer) := do
+  let slots := caps.map (min · m)
+  let total := slots.foldl (· + ·) 0
+  let (stmt, numTransitions) ← mkTraceStatement mod (unrollTraceSpec spec slots true) false
+    (maxSteps? := if total > m then some m else none)
   let e ← elabTraceStatement stmt
-  return (e, ← runTraceQuery e numTransitions)
+  return (e, slots, ← runTraceQuery e numTransitions)
 
-/-- The slot number of the first slot of the `any actions` segment. -/
-def segmentStart (spec : TraceSpec) : Nat :=
-  1 + ((spec.takeWhile (!· matches .anyActions)).flatMap expandTraceLine
-    |>.filter (!· matches .assertion _) |>.length)
-
-/-- What is known during a search: a trace with `steps.size` steps, and that none has fewer than `lo`
-(`lowerBound` is the unsatisfiable query at `lo - 1` with its proof). -/
+/-- What is known during a search: a trace, and that none has fewer than `lo` steps (`lowerBound`
+is the unsatisfiable query at `lo - 1` with its proof). -/
 structure TraceSearchState where
   found : VeilTrace
-  steps : Array Nat
+  steps : Array (Array Nat)
   lo : Nat := 0
   lowerBound : Option (Expr × Expr) := none
   queries : Nat := 0
@@ -490,74 +563,76 @@ at `hi - 1`, is the proof that the trace is the shortest. `veil.trace.shrink` pi
 first trace has too many. With `"binary"`, the first `b` is also `hi - 1`, which settles the common
 case of a first trace that is already the shortest with one query; if that finds a shorter trace,
 `b` is halfway between `lo` and `hi` from then on. -/
-def shrinkTrace (mod : Module) (spec : TraceSpec) (st : TraceSearchState) :
+def shrinkTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (st : TraceSearchState) :
     TermElabM TraceSearchResult := do
   let binary ← match veil.trace.shrink.get (← getOptions) with
     | "binary" => pure true
     | "linear" => pure false
     | v => throwError "veil.trace.shrink is \"{v}\"; its values are \"binary\" and \"linear\""
-  let first := segmentStart spec
   let mut st := st
   let mut halve := false
-  while st.lo < st.steps.size do
-    let bound := if halve then (st.lo + st.steps.size - 1) / 2 else st.steps.size - 1
+  while st.lo < totalSteps st.steps do
+    let hi := totalSteps st.steps
+    let bound := if halve then (st.lo + hi - 1) / 2 else hi - 1
     halve := binary
-    let (e, answer) ← askTraceBound mod spec bound
+    let (e, slots, answer) ← askTraceBound mod spec caps bound
     st := { st with queries := st.queries + 1 }
     match answer with
     | .sat tr =>
-      let steps ← segmentSteps tr first bound
-      trace[veil.trace.search] "at most {bound} steps: a trace with {steps.size}"
-      unless steps.size ≤ bound do
-        throwError "a query for at most {bound} steps returned a trace with {steps.size}"
+      let steps ← segmentSteps tr spec slots
+      trace[veil.trace.search] "at most {bound} steps: a trace with {totalSteps steps}"
+      unless totalSteps steps ≤ bound do
+        throwError "a query for at most {bound} steps returned a trace with {totalSteps steps}"
       st := { st with found := tr, steps }
     | .unsat proof =>
       trace[veil.trace.search] "at most {bound} steps: no trace"
       st := { st with lo := bound + 1, lowerBound := some (e, proof),
                       unsatAnswers := st.unsatAnswers + 1 }
     | .failed reason => throwError "the query for at most {bound} steps failed: {reason}"
-  let minimality := if st.steps.size > 0 then st.lowerBound else none
-  if st.steps.size > 0 && minimality.isNone then
+  let length := totalSteps st.steps
+  let minimality := if length > 0 then st.lowerBound else none
+  if length > 0 && minimality.isNone then
     throwError "bug: the search for the shortest trace ended without a lower bound"
-  return { length := st.steps.size, found := st.found, steps := st.steps, minimality,
+  return { length, found := st.found, steps := st.steps, minimality,
            queries := st.queries, unsatAnswers := st.unsatAnswers }
 
-/-- Search for a trace whose `any actions` segment has a length up to `veil.trace.maxSteps`, and,
-when `minimal`, shrink it to the shortest (`shrinkTrace`). The bound starts at
-`veil.trace.initialSteps` and doubles until a trace is found; an unsatisfiable answer on the way is
-a lower bound for the shrinking. -/
-def searchTrace (mod : Module) (spec : TraceSpec) (minimal : Bool) : TermElabM TraceSearchResult := do
+/-- Search for a trace within the caps of its segments, and, when `minimal`, shrink it to the
+shortest (`shrinkTrace`). The bound on the steps starts at `veil.trace.initialSteps` and doubles
+until a trace is found or the bound reaches the sum of the caps; an unsatisfiable answer on the way
+is a lower bound for the shrinking. -/
+def searchTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (minimal : Bool) :
+    TermElabM TraceSearchResult := do
   let opts ← getOptions
-  let maxSteps := veil.trace.maxSteps.get opts
-  let first := segmentStart spec
+  let limit := caps.foldl (· + ·) 0
   let mut queries := 0
   let mut unsatAnswers := 0
   let mut lo := 0
   let mut lowerBound : Option (Expr × Expr) := none
-  let mut k := min (veil.trace.initialSteps.get opts) maxSteps
-  let mut found : Option (VeilTrace × Array Nat) := none
+  let mut k := min (veil.trace.initialSteps.get opts) limit
+  let mut found : Option (VeilTrace × Array (Array Nat)) := none
   while found.isNone do
-    let (e, answer) ← askTraceBound mod spec k
+    let (e, slots, answer) ← askTraceBound mod spec caps k
     queries := queries + 1
     match answer with
     | .sat tr =>
-      let steps ← segmentSteps tr first k
-      trace[veil.trace.search] "at most {k} steps: a trace with {steps.size}"
+      let steps ← segmentSteps tr spec slots
+      trace[veil.trace.search] "at most {k} steps: a trace with {totalSteps steps}"
       found := some (tr, steps)
     | .unsat proof =>
       unsatAnswers := unsatAnswers + 1
       trace[veil.trace.search] "at most {k} steps: no trace"
       lo := k + 1
       lowerBound := some (e, proof)
-      if k ≥ maxSteps then
-        throwError "no trace with at most {maxSteps} steps in `any actions` exists; \
-          raise `veil.trace.maxSteps` to search further"
-      k := min (max (2 * k) 1) maxSteps
+      if k ≥ limit then
+        let raise := if spec.any (· matches .anyActions) then
+          "; raise `veil.trace.maxSteps` to search further" else ""
+        throwError "no trace with {boundsDesc spec (veil.trace.maxSteps.get opts)} exists{raise}"
+      k := min (max (2 * k) 1) limit
     | .failed reason => throwError "the query for at most {k} steps failed: {reason}"
   let some (tr, steps) := found | unreachable!
   let st : TraceSearchState := { found := tr, steps, lo, lowerBound, queries, unsatAnswers }
-  let result ← if minimal then shrinkTrace mod spec st else
-    pure { length := steps.size, found := tr, steps, queries, unsatAnswers }
+  let result ← if minimal then shrinkTrace mod spec caps st else
+    pure { length := totalSteps steps, found := tr, steps, queries, unsatAnswers }
   trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
   return result
 
@@ -576,19 +651,22 @@ private def actionOfLabel (label : Expr) : Name :=
   | .const (.str _ act) _ => .mkSimple act
   | _ => `any_action
 
-/-- A `sat trace` command with the explicit steps of the trace found. -/
-def recheckCommand (name : Option Name) (spec : TraceSpec) (tr : VeilTrace) (steps : Array Nat) :
-    CoreM String := do
+/-- A `sat trace` command with the explicit steps of the trace found: `steps` has the slots of each
+segment that take a step. -/
+def recheckCommand (name : Option Name) (spec : TraceSpec) (tr : VeilTrace)
+    (steps : Array (Array Nat)) : CoreM String := do
   let mut lines := #[]
+  let mut j := 0
   for line in spec do
     match line with
-    | .anyActions =>
-      for i in steps do
+    | .anyActions | .anyNOrFewerActions _ =>
+      for i in steps[j]! do
         lines := lines.push s!"{actionOfLabel (tr.labelExprs[i - 1]?.getD (mkConst `none))}"
+      j := j + 1
     | .action n => lines := lines.push s!"{n}"
     | .anyAction => lines := lines.push "any action"
     | .anyNActions n => lines := lines.push s!"any {n} actions"
-    | .anyActionOrStutter => pure ()
+    | .anyActionOrStutter _ => pure ()
     | .assertion t => lines := lines.push s!"assert {← PrettyPrinter.ppTerm t}"
   let nameStr := match name with | some n => s!" [{n}]" | none => ""
   return s!"sat trace{nameStr} \{\n" ++ "".intercalate (lines.toList.map (s!"  {·}\n")) ++ "}"
@@ -606,22 +684,24 @@ def showTraceWidget (stx : Syntax) (json : Json) : CommandElabM Unit := do
   liftCoreM <| Widget.savePanelWidgetInfo (hash HtmlDisplayPanel.javascript)
     (return json% { html: $(← Server.rpcEncode html) }) stx
 
-/-- Elaborate `sat trace [name] (minimal)? { … any actions … }`: search for the trace, and add the
-theorem `name` (the trace exists, at the length found, proved by replaying it) and, with `minimal`,
-`name_minimal` (no trace has a shorter `any actions` segment). -/
+/-- Elaborate `sat trace [name] (minimal)? { … }` with segments: search for the trace, and add the
+theorem `name` (the trace exists, with the steps found in each segment, proved by replaying it) and,
+with `minimal`, `name_minimal` (no trace has fewer steps in its segments). -/
 def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
     CommandElabM Unit := do
   let stx ← getRef
   let mod ← getCurrentModule
+  let caps := segmentCaps spec (veil.trace.maxSteps.get (← getOptions))
   let (result, existence?, recheck, (traceJson, traceText)) ← Command.runTermElabM fun _ => do
-    let mut result ← searchTrace mod spec minimal
+    let mut result ← searchTrace mod spec caps minimal
     -- The search asks SMT, which gives the traces. The theorem follows `veil.solver`.
     if let some (stmt, proof) := result.minimality then
       let proof ← reproveWithSolver stmt proof m!"no trace has fewer than {result.length} \
-        {if result.length == 1 then "step" else "steps"} in `any actions`"
+        {if result.length == 1 then "step" else "steps"} in {segmentsDesc spec}"
       result := { result with minimality := some (stmt, proof) }
     let existence? ← name.mapM fun _ => do
-      return (← mkTraceStatement mod (unrollTraceSpec spec result.length false) true).1
+      let counts := result.steps.map (·.size)
+      return (← mkTraceStatement mod (unrollTraceSpec spec counts false) true).1
     let recheck ← recheckCommand name spec result.found result.steps
     return (result, existence?, recheck, ← traceDisplay result.found true)
   if let (some n, some stmt) := (name, existence?) then
@@ -640,12 +720,12 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
     | _, none => minimalityMsg := ", the least possible"
   let stepsWord := if result.length == 1 then "step" else "steps"
   showTraceWidget stx traceJson
-  logInfoAt stx m!"Found a trace with {result.length} {stepsWord} in `any actions`{minimalityMsg}. \
-    Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n{traceText}\n\
-    Re-check with:\n{recheck}"
+  logInfoAt stx m!"Found a trace with {result.length} {stepsWord} in {segmentsDesc spec}\
+    {minimalityMsg}. Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
+    {traceText}\nRe-check with:\n{recheck}"
 
-/-- Elaborate `unsat trace [name] (minimal)? { … any actions … }`: one query unrolls `any actions` to
-`veil.trace.maxSteps` slots, each a step or a stutter, so it covers every length up to that bound.
+/-- Elaborate `unsat trace [name] (minimal)? { … }` with segments: one query unrolls each segment to
+its cap in slots, each a step or a stutter, so it covers every length within the caps.
 Unsatisfiable: add the theorem `name`, that no such trace exists. Satisfiable: report the
 counterexample, shortened to the shortest with `minimal`. -/
 def elabTraceRefute (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
@@ -653,24 +733,26 @@ def elabTraceRefute (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
   let stx ← getRef
   let mod ← getCurrentModule
   let maxSteps := veil.trace.maxSteps.get (← getOptions)
+  let caps := segmentCaps spec maxSteps
+  let limit := caps.foldl (· + ·) 0
+  let bounds := boundsDesc spec maxSteps
   let outcome ← Command.runTermElabM fun _ => do
-    let (stmt, answer) ← askTraceBound mod spec maxSteps
+    let (stmt, slots, answer) ← askTraceBound mod spec caps limit
     match answer with
     | .unsat proof =>
-      trace[veil.trace.search] "at most {maxSteps} steps: no trace"
-      let proof ← reproveWithSolver stmt proof
-        m!"no trace has at most {maxSteps} steps in `any actions`"
+      trace[veil.trace.search] "at most {limit} steps: no trace"
+      let proof ← reproveWithSolver stmt proof m!"no trace with {bounds} exists"
       return Sum.inl (stmt, proof)
     | .sat tr =>
-      let steps ← segmentSteps tr (segmentStart spec) maxSteps
-      trace[veil.trace.search] "at most {maxSteps} steps: a trace with {steps.size}"
+      let steps ← segmentSteps tr spec slots
+      trace[veil.trace.search] "at most {limit} steps: a trace with {totalSteps steps}"
       let st : TraceSearchState := { found := tr, steps, queries := 1 }
-      let result ← if minimal then shrinkTrace mod spec st else
-        pure { length := steps.size, found := tr, steps, queries := 1 }
+      let result ← if minimal then shrinkTrace mod spec caps st else
+        pure { length := totalSteps steps, found := tr, steps, queries := 1 }
       trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
       return Sum.inr (result, ← recheckCommand none spec result.found result.steps,
         ← traceDisplay result.found false)
-    | .failed reason => throwError "the query for at most {maxSteps} steps failed: {reason}"
+    | .failed reason => throwError "the query for at most {limit} steps failed: {reason}"
   match outcome with
   | .inl (stmt, proof) =>
     let mut declMsg := ""
@@ -678,15 +760,15 @@ def elabTraceRefute (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
       liftCoreM <| addDecl <| .thmDecl
         { name := (← getCurrNamespace) ++ n, levelParams := [], «type» := stmt, value := proof }
       declMsg := s!" ({n})"
-    logInfoAt stx m!"No trace with at most {maxSteps} steps in `any actions`{declMsg}."
+    logInfoAt stx m!"No trace with {bounds}{declMsg}."
   | .inr (result, recheck, (traceJson, traceText)) =>
     showTraceWidget stx traceJson
     let logViolation := if veil.violationIsError.get (← getOptions) then logErrorAt stx else logInfoAt stx
     let stepsWord := if result.length == 1 then "step" else "steps"
     let shortest := if minimal then ", the shortest" else ""
-    logViolation m!"Counterexample with {result.length} {stepsWord} in `any actions`{shortest}. \
-      Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n{traceText}\n\
-      Re-check with:\n{recheck}"
+    logViolation m!"Counterexample with {result.length} {stepsWord} in {segmentsDesc spec}\
+      {shortest}. Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
+      {traceText}\nRe-check with:\n{recheck}"
 
 /-- Elaborate the trace command at the current ref. Its widget shows the result while the solver
 runs, through `withStreamingInfo`, so the elaborator that calls this is `@[incremental]`. -/
@@ -702,14 +784,15 @@ def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `id
   let isExpectedSat := r.raw.isOfKind ``expected_sat
 
   let parsedSpec ← parseTraceSpec spec
-  if parsedSpec.any (· matches .anyActions) then
+  if parsedSpec.any (·.isSegment) then
     if pf.isSome then
-      throwError "a trace with `any actions` proves its own theorems; remove the proof"
+      throwError "a trace with `any actions` or `any n or fewer actions` proves its own \
+        theorems; remove the proof"
     if isExpectedSat then
       return ← elabTraceSearch (name.map (·.getId)) minimal parsedSpec
     else
       return ← elabTraceRefute (name.map (·.getId)) minimal parsedSpec
-  if minimal then throwError "`minimal` needs an `any actions` segment"
+  if minimal then throwError "`minimal` needs an `any actions` or `any n or fewer actions` line"
 
   -- Build the trace specification
   let (assertion, numTransitions, vcName) ← Command.runTermElabM fun _ => do
