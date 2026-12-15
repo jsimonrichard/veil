@@ -39,7 +39,8 @@ interface ParsedState {
 }
 type Trace = ParsedState[];
 
-type ViolationKind = "assumption_failure" | "safety_failure" | "liveness_failure" | "deadlock" | "assertion_failure";
+// "counterexample": a trace that refutes an `unsat trace` claim, which need not be a safety property.
+type ViolationKind = "assumption_failure" | "safety_failure" | "liveness_failure" | "deadlock" | "assertion_failure" | "counterexample";
 
 interface AssertionInfo {
   procedureName: string;
@@ -498,6 +499,10 @@ const ResultHeader: React.FC<{
       case "assumption_failure":
         icon = "⚠️";
         label = "Assumption Violation Found";
+        break;
+      case "counterexample":
+        icon = "❌";
+        label = "Counterexample Found";
         break;
       default:
         icon = "⚠️";

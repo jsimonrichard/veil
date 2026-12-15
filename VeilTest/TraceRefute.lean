@@ -144,4 +144,29 @@ unsat trace [flag_stays] {
   assert (¬ flag)
 }
 
+-- A fixed-length `unsat trace` that fails reports a counterexample, not a safety
+-- violation: the claim refuted here is not a safety property.
+/--
+error: Counterexample found
+  State 0 (via init):
+    stage = 0
+    flag = false
+  State 1 (via advance):
+    stage = 1
+    flag = false
+  State 2 (via advance):
+    stage = 2
+    flag = false
+  State 3 (via set_flag):
+    stage = 2
+    flag = true
+-/
+#guard_msgs in
+unsat trace {
+  advance
+  advance
+  set_flag
+  assert flag
+}
+
 end TraceRefute
