@@ -40,6 +40,16 @@ open Lean Elab Meta Smt
 
 /-! ## VeilTrace Structure -/
 
+/-- A concrete theory a trace is stated for (`sat trace … for th { … }`): the module's sorts, and
+the theory as a `Theory.mk` application at those sorts. The solver sees neither as unknown, so a
+model of the trace's query gives neither: they come from here. -/
+structure ConcreteTheory where
+  /-- The module's sort arguments, in the order of `Module.sortParams`. -/
+  sorts : Array Expr
+  /-- `Theory.mk sorts* fieldValues*`. -/
+  value : Expr
+  deriving Inhabited
+
 /-- A structured representation of a trace counterexample from an SMT model.
     This parallels `VeilModel` but for multi-step traces. -/
 structure VeilTrace where
@@ -240,16 +250,19 @@ def buildLabelFromAction (mod : Module) (sortArgs : Array Expr)
 /-! ## Main Construction -/
 
 /-- Build a VeilTrace from an SMT Model.
-    `numTransitions` is the number of transitions in the trace (states = numTransitions + 1). -/
+    `numTransitions` is the number of transitions in the trace (states = numTransitions + 1).
+    With `concrete?`, the query was stated for that theory: its sorts and theory are the trace's. -/
 def buildTraceFromModel (model : Model) (mod : Module) (numTransitions : Nat)
-    : MetaM VeilTrace := do
+    (concrete? : Option ConcreteTheory := none) : MetaM VeilTrace := do
   let numStates := numTransitions + 1
 
   -- Parse sorts from model
   let sortMap ← parseSortsFromModel model
 
   -- Resolve sort arguments (including enum concretization when mappings are complete)
-  let (sortArgs, enumAdapts) ← resolveSortArgsAndEnumAdapts model mod sortMap
+  let (sortArgs, enumAdapts) ← match concrete? with
+    | some ct => pure (ct.sorts, #[])
+    | none => resolveSortArgsAndEnumAdapts model mod sortMap
 
   -- Build sort substitution map from resolved sort args
   let sortSubst ← buildSortSubstFromSortArgs model mod sortArgs
@@ -269,7 +282,9 @@ def buildTraceFromModel (model : Model) (mod : Module) (numTransitions : Nat)
     pure (sp.name, typeStr.pretty)
 
   -- Build Theory expression and type
-  let theoryExpr ← buildTheoryExpr mod sortArgs theoryFields enumAdapts
+  let theoryExpr ← match concrete? with
+    | some ct => pure ct.value
+    | none => buildTheoryExpr mod sortArgs theoryFields enumAdapts
   let theoryType ← mkAppOptM (mod.name ++ `Theory) <| sortArgs.map (Option.some ·)
 
   -- Build State type

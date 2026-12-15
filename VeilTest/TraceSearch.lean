@@ -28,10 +28,6 @@ invariant ¬ flag
 #gen_spec
 
 /--
-trace: [veil.trace.search] at most 8 steps: a trace with 1
-[veil.trace.search] at most 0 steps: no trace
-[veil.trace.search] 2 queries, 1 unsatisfiable
----
 info: Found a trace with 1 step in `any actions`, and none shorter (flag_set_minimal). Solver queries: 2, unsatisfiable: 1.
   State 0 (via init):
     flag = false
@@ -42,6 +38,10 @@ sat trace [flag_set] {
   set_flag
   assert flag
 }
+---
+trace: [veil.trace.search] at most 8 steps: a trace with 1
+[veil.trace.search] at most 0 steps: no trace
+[veil.trace.search] 2 queries, 1 unsatisfiable
 -/
 #guard_msgs in
 set_option trace.veil.trace.search true in
@@ -130,7 +130,7 @@ sat trace [two_segments] minimal {
 }
 
 /--
-error: a trace with `any actions` or `any n or fewer actions` proves its own theorems; remove the proof
+error: a trace with `any actions`, `any n or fewer actions` or `for` proves its own theorems; remove the proof
 -/
 #guard_msgs in
 sat trace [with_proof] {
@@ -388,13 +388,6 @@ safety [single_leader] leader N ∧ leader M → N = M
 #gen_spec
 
 /--
-trace: [veil.trace.search] at most 8 steps: a trace with 8
-[veil.trace.search] at most 7 steps: a trace with 7
-[veil.trace.search] at most 3 steps: a trace with 3
-[veil.trace.search] at most 1 steps: no trace
-[veil.trace.search] at most 2 steps: no trace
-[veil.trace.search] 5 queries, 2 unsatisfiable
----
 info: Found a trace with 3 steps in `any actions`, and none shorter (leader_elected_minimal). Solver queries: 5, unsatisfiable: 2.
   Instantiation:
     node = Fin 2
@@ -417,6 +410,13 @@ sat trace [leader_elected] {
   recv
   assert (∃ l, leader l)
 }
+---
+trace: [veil.trace.search] at most 8 steps: a trace with 8
+[veil.trace.search] at most 7 steps: a trace with 7
+[veil.trace.search] at most 3 steps: a trace with 3
+[veil.trace.search] at most 1 steps: no trace
+[veil.trace.search] at most 2 steps: no trace
+[veil.trace.search] 5 queries, 2 unsatisfiable
 -/
 #guard_msgs in
 set_option trace.veil.trace.search true in

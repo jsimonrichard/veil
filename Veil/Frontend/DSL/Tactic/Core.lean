@@ -337,8 +337,10 @@ def hypTypesToIgnore : List Name := hypTypesToClear ++ [``Inhabited, ``Nonempty]
 
 /-- Hypotheses which should not be destructed by `veil_destruct`.
 Note: `Inhabited` is intentionally NOT here — we want to destruct it
-so that `Inhabited` instance in the goal gets replaced by a concrete variable. -/
-def hypTypesToSkipDestruct : List Name := hypTypesToClear ++ [``Nonempty, ``BitVec]
+so that `Inhabited` instance in the goal gets replaced by a concrete variable.
+`Fin` stays whole: lean-smt embeds it, and a model then gives its value under its own name (an
+action argument `a : Fin k` of a trace for a concrete theory, rather than `a.val`). -/
+def hypTypesToSkipDestruct : List Name := hypTypesToClear ++ [``Nonempty, ``BitVec, ``Fin]
 
 /-- Get all the names of the propositions found in the context. This
 ignores some Veil-specific typeclasses that should not be sent to the
