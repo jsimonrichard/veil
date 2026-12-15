@@ -37,8 +37,11 @@ syntax traceSpec := manyIndent(traceLine)
 /-- `minimal` after a trace's name: also prove that no shorter trace exists. -/
 syntax traceMinimal := &"minimal"
 
-scoped syntax expected_smt_result "trace" ("[" ident "]")? (traceMinimal)? "{"
+/-- The proof, if any, must start right of the column the trace starts at (as in `} by veil_bmc`):
+the next command, such as `set_option … in …`, also parses as a term, and must not be read as
+the proof of a trace that has none. -/
+scoped syntax withPosition(expected_smt_result "trace" ("[" ident "]")? (traceMinimal)? "{"
   traceSpec
-"}" (term)? : command
+"}" (colGt term)?) : command
 
 end Veil
