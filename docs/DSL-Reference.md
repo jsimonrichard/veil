@@ -768,8 +768,8 @@ The theorems are then about `victimTh` alone: `victim_retires` says a trace of
 Without `for`, the minimum is over every theory the assertions allow, which can
 be smaller than the minimum for any one theory.
 
-- The sorts must be ones the solver handles: `Fin k` today. An enumeration as a
-  sort needs a newer lean-smt (it fails in proof reconstruction).
+- The sorts can be `Fin k` or an enumeration (`inductive Node | a | b`, deriving
+  `DecidableEq` and `Inhabited`, and `Veil.Enumeration` to display the states).
 - The module's typeclass instances (`instantiate …`, `DecidableEq`) are found by
   inference for the given sorts.
 - A trace with `for` asks the solver itself and proves its own theorems, as one

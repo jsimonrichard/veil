@@ -190,6 +190,52 @@ unsat trace [slow_cannot_visit_first] for slowTh {
   assert (visited target)
 }
 
+/-! An enumeration works as a sort too (`Veil.Enumeration` shows the states' relations). -/
+
+inductive Node | a | b
+  deriving DecidableEq, Inhabited, Repr, Veil.Enumeration
+
+def slowEnumTh : Theory Node := { target := .b, slow := true }
+
+/--
+info: Found a trace with 2 steps in `any actions` for slowEnumTh, and none shorter (slow_enum_reach_minimal). Solver queries: 4, unsatisfiable: 1.
+  Instantiation:
+    node = Node
+  Theory:
+    target = TraceFor.Node.b
+    slow = true
+  State 0 (via init):
+    visited = {}
+    ready = false
+  State 1 (via prepare):
+    visited = {}
+    ready = true
+  State 2 (via visit(n=TraceFor.Node.b)):
+    visited = {TraceFor.Node.b}
+    ready = true
+Re-check with:
+sat trace [slow_enum_reach] for slowEnumTh {
+  prepare
+  visit
+  assert (visited target)
+}
+-/
+#guard_msgs in
+set_option veil.trace.maxSteps 4 in
+sat trace [slow_enum_reach] minimal for slowEnumTh {
+  any actions
+  assert (visited target)
+}
+
+/--
+info: No trace with `any 1 or fewer actions` for slowEnumTh (slow_enum_needs_two).
+-/
+#guard_msgs in
+unsat trace [slow_enum_needs_two] for slowEnumTh {
+  any 1 or fewer actions
+  assert (visited target)
+}
+
 /-! Errors. -/
 
 /-- error: a trace with `any actions`, `any n or fewer actions` or `for` proves its own theorems; remove the proof -/
