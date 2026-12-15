@@ -198,23 +198,61 @@ sat trace [victim_retires] minimal for victimTh {
 }
 
 /-! `clean_retires` states that, for `cleanTh`, some execution retires the load in
-2 steps. `victim_retires_minimal` states that, for `victimTh`, no execution
-retires it in fewer than 4. Together they are the leak: an observer
-who counts the steps to retirement can tell the two apart. -/
+2 steps, and `clean_retires_minimal` that none retires it in fewer. For
+`victimTh`, `victim_retires` and `victim_retires_minimal` say the same of 4
+steps. Together they are the leak: an observer who counts the steps to
+retirement can tell the two apart. -/
 
-theorem latency_reveals_secret :
-    type_of% clean_retires ∧ type_of% victim_retires_minimal :=
-  ⟨clean_retires, victim_retires_minimal⟩
+/-! ## The leak as a failure of non-interference
+
+Timing non-interference says that two theories which differ only in the secret,
+and whose initial states the reader cannot tell apart, retire the load in the
+same number of steps. The four theorems above refute it for `cleanTh` and
+`victimTh`: they are stated over `reachableIn`, as the statement is, so they
+are used as they are. -/
+
+/-- The module's transition system, for two cores. -/
+noncomputable abbrev sys := relationalTransitionSystem (Fin 2)
+abbrev St := State (FieldAbstractType (Fin 2))
+
+/-- The theories agree on everything but the secret. -/
+def lowTh (a b : Theory (Fin 2)) : Prop := a.reader = b.reader ∧ a.owner = b.owner
+/-- The reader sees the same state: its loads, issued and retired. -/
+def low (s t : St) : Prop := s.pending = t.pending ∧ s.retired = t.retired
+/-- Some run of `n` steps retires the reader's load. -/
+def retiresIn (th : Theory (Fin 2)) (n : Nat) : Prop :=
+  ∃ s, sys.reachableIn th n s ∧ s.retired th.reader = true
+/-- The load retires in `n` steps, and in no fewer. -/
+def latencyIs (th : Theory (Fin 2)) (n : Nat) : Prop := retiresIn th n ∧ ∀ k < n, ¬ retiresIn th k
+/-- Timing non-interference, over pairs of theories. -/
+def timingNI : Prop :=
+  ∀ th₁ th₂, lowTh th₁ th₂ → (∀ s₁ s₂, sys.init th₁ s₁ → sys.init th₂ s₂ → low s₁ s₂) →
+    ∀ n₁ n₂, latencyIs th₁ n₁ → latencyIs th₂ n₂ → n₁ = n₂
+
+/-- The reader cannot tell the initial states apart. -/
+theorem initial_states_low_equivalent (s₁ s₂ : St)
+    (h₁ : sys.init cleanTh s₁) (h₂ : sys.init victimTh s₂) : low s₁ s₂ := by
+  simp [nextSimp, invSimp, smtSimp, instIsSubStateOfRefl.setIn_overwrite, sys, cleanTh,
+    victimTh] at h₁ h₂
+  have cpus : ∀ c : Fin 2, c = 0 ∨ c = 1 := by decide
+  refine ⟨funext fun c => ?_, funext fun c => ?_⟩ <;> rcases cpus c with rfl | rfl <;> simp_all
+
+/-- The latencies differ (2 < 4), so timing non-interference fails. -/
+theorem timing_NI_fails : ¬ timingNI := fun h => by
+  have := h cleanTh victimTh ⟨rfl, rfl⟩ initial_states_low_equivalent 2 4
+    ⟨clean_retires, fun k hk ⟨s, hr, hret⟩ => clean_retires_minimal k hk s ⟨hr, hret⟩⟩
+    ⟨victim_retires, fun k hk ⟨s, hr, hret⟩ => victim_retires_minimal k hk s ⟨hr, hret⟩⟩
+  omega
 
 /-! No theorem takes the solver's word: the existence theorems replay the
 solver's trace in the kernel, and the minimality theorems are the solver's
 unsatisfiability proofs, reconstructed (`veil.smt.trust false`, set above). -/
 
 /--
-info: 'TimingLeak.latency_reveals_secret' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'TimingLeak.timing_NI_fails' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in
-#print axioms latency_reveals_secret
+#print axioms timing_NI_fails
 
 /-! ## Bounded safety
 
