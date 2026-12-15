@@ -20,11 +20,11 @@ Veil finds and proves these lengths with `sat trace … minimal` and
 - `unsat trace [t] { … any actions … }` proves that no trace of any length up to
   `veil.trace.maxSteps` reaches the assertions.
 
-The shortest trace is taken over every instantiation of the module that the
-trace's assertions allow: every number of cores, every choice of `reader`,
-`owner` and `victim`. To measure the latency for one value of the secret, the
-traces below pin it with an assertion on the initial state. The other choices
-do not matter here: the protocol only compares cores for equality.
+A trace query is taken over every instantiation of the module: every number of
+cores, every choice of `reader`, `owner` and `victim`. To measure the latency
+of one configuration, the traces below are stated `for` a concrete theory: two
+cores, and the secret off (`cleanTh`) or on (`victimTh`). The two theories
+differ only in the secret.
 -/
 
 -- Reconstruct the solver's proofs instead of trusting them, so that no theorem
@@ -101,8 +101,11 @@ invariant [mem_valid_unless_modified] memValid ∨ (∃ c, modified c ∨ writin
 
 /-! ## The latency of the load, for each value of the secret -/
 
+def cleanTh : Theory (Fin 2) := { reader := 1, owner := 0, victim := false }
+def victimTh : Theory (Fin 2) := { cleanTh with victim := true }
+
 /--
-info: Found a trace with 2 steps in `any actions`, and none shorter (clean_retires_minimal). Solver queries: 2, unsatisfiable: 1.
+info: Found a trace with 2 steps in `any actions` for cleanTh, and none shorter (clean_retires_minimal). Solver queries: 2, unsatisfiable: 1.
   Instantiation:
     cpu = Fin 2
   Theory:
@@ -128,61 +131,58 @@ info: Found a trace with 2 steps in `any actions`, and none shorter (clean_retir
     writingBack = {}
     memValid = true
 Re-check with:
-sat trace [clean_retires] {
-  assert (¬victim)
+sat trace [clean_retires] for cleanTh {
   issue
   serve
   assert (retired reader)
 }
 -/
 #guard_msgs in
-sat trace [clean_retires] minimal {
-  assert (¬ victim)
+sat trace [clean_retires] minimal for cleanTh {
   any actions
   assert (retired reader)
 }
 
 /--
-info: Found a trace with 4 steps in `any actions`, and none shorter (victim_retires_minimal). Solver queries: 2, unsatisfiable: 1.
+info: Found a trace with 4 steps in `any actions` for victimTh, and none shorter (victim_retires_minimal). Solver queries: 2, unsatisfiable: 1.
   Instantiation:
     cpu = Fin 2
   Theory:
-    reader = 0
-    owner = 1
+    reader = 1
+    owner = 0
     victim = true
   State 0 (via init):
     pending = {}
     retired = {}
-    modified = {1}
+    modified = {0}
     writingBack = {}
     memValid = false
-  State 1 (via issue(c=0)):
-    pending = {0}
+  State 1 (via issue(c=1)):
+    pending = {1}
     retired = {}
-    modified = {1}
+    modified = {0}
     writingBack = {}
     memValid = false
-  State 2 (via snoop(c=1)):
-    pending = {0}
+  State 2 (via snoop(c=0)):
+    pending = {1}
     retired = {}
     modified = {}
-    writingBack = {1}
+    writingBack = {0}
     memValid = false
-  State 3 (via writeBack(c=1)):
-    pending = {0}
+  State 3 (via writeBack(c=0)):
+    pending = {1}
     retired = {}
     modified = {}
     writingBack = {}
     memValid = true
-  State 4 (via serve(c=0)):
+  State 4 (via serve(c=1)):
     pending = {}
-    retired = {0}
+    retired = {1}
     modified = {}
     writingBack = {}
     memValid = true
 Re-check with:
-sat trace [victim_retires] {
-  assert victim
+sat trace [victim_retires] for victimTh {
   issue
   snoop
   writeBack
@@ -191,15 +191,14 @@ sat trace [victim_retires] {
 }
 -/
 #guard_msgs in
-sat trace [victim_retires] minimal {
-  assert victim
+sat trace [victim_retires] minimal for victimTh {
   any actions
   assert (retired reader)
 }
 
-/-! `clean_retires` states that, with the secret off, some execution retires the
-load in 2 steps. `victim_retires_minimal` states that, with the secret on, no
-execution retires it in fewer than 4. Together they are the leak: an observer
+/-! `clean_retires` states that, for `cleanTh`, some execution retires the load in
+2 steps. `victim_retires_minimal` states that, for `victimTh`, no execution
+retires it in fewer than 4. Together they are the leak: an observer
 who counts the steps to retirement can tell the two apart. -/
 
 theorem latency_reveals_secret :
