@@ -101,7 +101,32 @@ invariant [mem_valid_unless_modified] memValid ∨ (∃ c, modified c ∨ writin
 
 /-! ## The latency of the load, for each value of the secret -/
 
-/-- info: Found a trace with 2 steps in `any actions`, and none shorter (clean_retires_minimal). Solver queries: 2, unsatisfiable: 1.
+/--
+info: Found a trace with 2 steps in `any actions`, and none shorter (clean_retires_minimal). Solver queries: 2, unsatisfiable: 1.
+  Instantiation:
+    cpu = Fin 2
+  Theory:
+    reader = 1
+    owner = 0
+    victim = false
+  State 0 (via init):
+    pending = {}
+    retired = {}
+    modified = {}
+    writingBack = {}
+    memValid = true
+  State 1 (via issue(c=1)):
+    pending = {1}
+    retired = {}
+    modified = {}
+    writingBack = {}
+    memValid = true
+  State 2 (via serve(c=1)):
+    pending = {}
+    retired = {1}
+    modified = {}
+    writingBack = {}
+    memValid = true
 Re-check with:
 sat trace [clean_retires] {
   assert (¬victim)
@@ -117,7 +142,44 @@ sat trace [clean_retires] minimal {
   assert (retired reader)
 }
 
-/-- info: Found a trace with 4 steps in `any actions`, and none shorter (victim_retires_minimal). Solver queries: 2, unsatisfiable: 1.
+/--
+info: Found a trace with 4 steps in `any actions`, and none shorter (victim_retires_minimal). Solver queries: 2, unsatisfiable: 1.
+  Instantiation:
+    cpu = Fin 2
+  Theory:
+    reader = 1
+    owner = 0
+    victim = true
+  State 0 (via init):
+    pending = {}
+    retired = {}
+    modified = {0}
+    writingBack = {}
+    memValid = false
+  State 1 (via issue(c=1)):
+    pending = {1}
+    retired = {}
+    modified = {0}
+    writingBack = {}
+    memValid = false
+  State 2 (via snoop(c=0)):
+    pending = {1}
+    retired = {}
+    modified = {}
+    writingBack = {0}
+    memValid = false
+  State 3 (via writeBack(c=0)):
+    pending = {1}
+    retired = {}
+    modified = {}
+    writingBack = {}
+    memValid = true
+  State 4 (via serve(c=1)):
+    pending = {}
+    retired = {1}
+    modified = {}
+    writingBack = {}
+    memValid = true
 Re-check with:
 sat trace [victim_retires] {
   assert victim
@@ -172,7 +234,32 @@ unsat trace [no_stale_read] {
 that the load never retires at all is false, and the shortest execution that
 refutes it has 2 steps. -/
 
-/-- error: Counterexample with 2 steps in `any actions`, the shortest. Solver queries: 2, unsatisfiable: 1.
+/--
+error: Counterexample with 2 steps in `any actions`, the shortest. Solver queries: 2, unsatisfiable: 1.
+  Instantiation:
+    cpu = Fin 2
+  Theory:
+    reader = 1
+    owner = 0
+    victim = false
+  State 0 (via init):
+    pending = {}
+    retired = {}
+    modified = {}
+    writingBack = {}
+    memValid = true
+  State 1 (via issue(c=1)):
+    pending = {1}
+    retired = {}
+    modified = {}
+    writingBack = {}
+    memValid = true
+  State 2 (via serve(c=1)):
+    pending = {}
+    retired = {1}
+    modified = {}
+    writingBack = {}
+    memValid = true
 Re-check with:
 sat trace {
   issue

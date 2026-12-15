@@ -59,6 +59,18 @@ set_option pp.deepTerms.threshold 2 in
 -- The flag can be set, but not before the third step.
 /--
 error: Counterexample with 3 steps in `any actions`, the shortest. Solver queries: 2, unsatisfiable: 1.
+  State 0 (via init):
+    stage = 0
+    flag = false
+  State 1 (via advance):
+    stage = 1
+    flag = false
+  State 2 (via advance):
+    stage = 2
+    flag = false
+  State 3 (via set_flag):
+    stage = 2
+    flag = true
 Re-check with:
 sat trace {
   advance

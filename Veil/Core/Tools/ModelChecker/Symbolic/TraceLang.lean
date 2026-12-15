@@ -431,23 +431,10 @@ def elabTraceStatement (stmt : Term) : TermElabM Expr := do
     throwError "the statement of the trace query did not elaborate: {e}"
   return e
 
-/-- Whether a value the solver gave a `Bool` is `true`. -/
-private def boolOfModelValue (v : Expr) : MetaM Bool := do
-  match (← whnfR v).consumeMData with
-  | .const ``Bool.true _ | .const ``True _ => return true
-  | .const ``Bool.false _ | .const ``False _ => return false
-  | _ => throwError "expected a Bool in the solver's model, got {v}"
-
 /-- The slots of the `any actions` segment, numbered from `first`, that the trace `tr` takes a step
 in (the others are stutters), for a segment unrolled to `k` slots. -/
 def segmentSteps (tr : VeilTrace) (first k : Nat) : MetaM (Array Nat) := do
-  let mut stutter : Std.HashMap Nat Bool := {}
-  for (nameExpr, v) in tr.extraVals do
-    let some (.str .anonymous str) ← getExprName tr.ctx nameExpr | continue
-    let some rest := str.dropPrefix? "_tr" | continue
-    let some idx := rest.toString.dropSuffix? "_stutter" | continue
-    let some idx := idx.toString.toNat? | continue
-    stutter := stutter.insert idx (← boolOfModelValue v)
+  let stutter ← tr.stutters
   let mut steps := #[]
   for i in [first:first + k] do
     match stutter[i]? with
@@ -606,6 +593,19 @@ def recheckCommand (name : Option Name) (spec : TraceSpec) (tr : VeilTrace) (ste
   let nameStr := match name with | some n => s!" [{n}]" | none => ""
   return s!"sat trace{nameStr} \{\n" ++ "".intercalate (lines.toList.map (s!"  {·}\n")) ++ "}"
 
+/-- The trace widget's input for `tr` without its stutters (`isExpectedSat`: a trace a `sat trace`
+asked for, otherwise a counterexample), and the trace as text. -/
+def traceDisplay (tr : VeilTrace) (isExpectedSat : Bool) : MetaM (Json × String) := do
+  let json ← unsafe (← tr.withoutStutters).toModelCheckingResultJson isExpectedSat
+  return (json, Veil.TraceDisplay.formatTrace (json.getObjValD "trace"))
+
+/-- Show the trace widget, with the input `traceDisplay` gave, at `stx`. -/
+def showTraceWidget (stx : Syntax) (json : Json) : CommandElabM Unit := do
+  let props : TraceDisplayProps := { result := json, layout := "vertical", kind := .symbolicTrace }
+  let html := ProofWidgets.Html.ofComponent TraceDisplayViewer props #[]
+  liftCoreM <| Widget.savePanelWidgetInfo (hash HtmlDisplayPanel.javascript)
+    (return json% { html: $(← Server.rpcEncode html) }) stx
+
 /-- Elaborate `sat trace [name] (minimal)? { … any actions … }`: search for the trace, and add the
 theorem `name` (the trace exists, at the length found, proved by replaying it) and, with `minimal`,
 `name_minimal` (no trace has a shorter `any actions` segment). -/
@@ -613,7 +613,7 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
     CommandElabM Unit := do
   let stx ← getRef
   let mod ← getCurrentModule
-  let (result, existence?, recheck) ← Command.runTermElabM fun _ => do
+  let (result, existence?, recheck, (traceJson, traceText)) ← Command.runTermElabM fun _ => do
     let mut result ← searchTrace mod spec minimal
     -- The search asks SMT, which gives the traces. The theorem follows `veil.solver`.
     if let some (stmt, proof) := result.minimality then
@@ -623,7 +623,7 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
     let existence? ← name.mapM fun _ => do
       return (← mkTraceStatement mod (unrollTraceSpec spec result.length false) true).1
     let recheck ← recheckCommand name spec result.found result.steps
-    return (result, existence?, recheck)
+    return (result, existence?, recheck, ← traceDisplay result.found true)
   if let (some n, some stmt) := (name, existence?) then
     -- Not in parallel: `veil_trace_witness` needs the main thread.
     elabCommand (← `(set_option Elab.async false in
@@ -639,8 +639,9 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
     | none, some _ => minimalityMsg := ", and none shorter"
     | _, none => minimalityMsg := ", the least possible"
   let stepsWord := if result.length == 1 then "step" else "steps"
+  showTraceWidget stx traceJson
   logInfoAt stx m!"Found a trace with {result.length} {stepsWord} in `any actions`{minimalityMsg}. \
-    Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
+    Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n{traceText}\n\
     Re-check with:\n{recheck}"
 
 /-- Elaborate `unsat trace [name] (minimal)? { … any actions … }`: one query unrolls `any actions` to
@@ -667,7 +668,8 @@ def elabTraceRefute (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
       let result ← if minimal then shrinkTrace mod spec st else
         pure { length := steps.size, found := tr, steps, queries := 1 }
       trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
-      return Sum.inr (result, ← recheckCommand none spec result.found result.steps)
+      return Sum.inr (result, ← recheckCommand none spec result.found result.steps,
+        ← traceDisplay result.found false)
     | .failed reason => throwError "the query for at most {maxSteps} steps failed: {reason}"
   match outcome with
   | .inl (stmt, proof) =>
@@ -677,12 +679,13 @@ def elabTraceRefute (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
         { name := (← getCurrNamespace) ++ n, levelParams := [], «type» := stmt, value := proof }
       declMsg := s!" ({n})"
     logInfoAt stx m!"No trace with at most {maxSteps} steps in `any actions`{declMsg}."
-  | .inr (result, recheck) =>
+  | .inr (result, recheck, (traceJson, traceText)) =>
+    showTraceWidget stx traceJson
     let logViolation := if veil.violationIsError.get (← getOptions) then logErrorAt stx else logInfoAt stx
     let stepsWord := if result.length == 1 then "step" else "steps"
     let shortest := if minimal then ", the shortest" else ""
     logViolation m!"Counterexample with {result.length} {stepsWord} in `any actions`{shortest}. \
-      Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
+      Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n{traceText}\n\
       Re-check with:\n{recheck}"
 
 /-- Elaborate the trace command at the current ref. Its widget shows the result while the solver

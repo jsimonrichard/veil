@@ -33,6 +33,10 @@ trace: [veil.trace.search] at most 8 steps: a trace with 1
 [veil.trace.search] 2 queries, 1 unsatisfiable
 ---
 info: Found a trace with 1 step in `any actions`, and none shorter (flag_set_minimal). Solver queries: 2, unsatisfiable: 1.
+  State 0 (via init):
+    flag = false
+  State 1 (via set_flag):
+    flag = true
 Re-check with:
 sat trace [flag_set] {
   set_flag
@@ -150,6 +154,12 @@ action advance {
 
 /--
 info: Found a trace with 2 steps in `any actions`, and none shorter (stage_two_minimal). Solver queries: 2, unsatisfiable: 1.
+  State 0 (via init):
+    stage = 0
+  State 1 (via advance):
+    stage = 1
+  State 2 (via advance):
+    stage = 2
 Re-check with:
 sat trace [stage_two] {
   advance
@@ -251,6 +261,12 @@ action advance {
 
 /--
 info: Found a trace with 1 step in `any actions`, and none shorter (fast_minimal). Solver queries: 2, unsatisfiable: 1.
+  Theory:
+    fast = true
+  State 0 (via init):
+    stage = 0
+  State 1 (via advance):
+    stage = 2
 Re-check with:
 sat trace [fast] {
   assert fast
@@ -267,6 +283,14 @@ sat trace [fast] minimal {
 
 /--
 info: Found a trace with 2 steps in `any actions`, and none shorter (slow_minimal). Solver queries: 2, unsatisfiable: 1.
+  Theory:
+    fast = false
+  State 0 (via init):
+    stage = 0
+  State 1 (via advance):
+    stage = 1
+  State 2 (via advance):
+    stage = 2
 Re-check with:
 sat trace [slow] {
   assert (¬fast)
@@ -284,6 +308,12 @@ sat trace [slow] minimal {
 
 /--
 info: Found a trace with 1 step in `any actions`, and none shorter (either_minimal). Solver queries: 2, unsatisfiable: 1.
+  Theory:
+    fast = true
+  State 0 (via init):
+    stage = 0
+  State 1 (via advance):
+    stage = 2
 Re-check with:
 sat trace [either] {
   advance
@@ -348,6 +378,20 @@ trace: [veil.trace.search] at most 8 steps: a trace with 8
 [veil.trace.search] 5 queries, 2 unsatisfiable
 ---
 info: Found a trace with 3 steps in `any actions`, and none shorter (leader_elected_minimal). Solver queries: 5, unsatisfiable: 2.
+  Instantiation:
+    node = Fin 2
+  State 0 (via init):
+    leader = {}
+    pending = {}
+  State 1 (via send(n=0, next=1)):
+    leader = {}
+    pending = {(0, 1)}
+  State 2 (via recv(sender=0, n=1, next=0)):
+    leader = {}
+    pending = {(0, 0)}
+  State 3 (via recv(sender=0, n=0, next=1)):
+    leader = {0}
+    pending = {}
 Re-check with:
 sat trace [leader_elected] {
   send

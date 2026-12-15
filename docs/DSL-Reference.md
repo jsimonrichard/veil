@@ -695,8 +695,9 @@ trace and not to (`set_option veil.trace.shrink "linear"` keeps asking for one
 step fewer instead). That theorem comes from a single unsatisfiable query, trusted or
 reconstructed according to `veil.smt.trust`. The search itself always asks SMT,
 since traces are read from its models; with another `veil.solver` (such as
-`grind+smt`), the theorem is proved again by `veil_bmc` with that solver. Veil reports the length and a
-`sat trace` with the steps it found.
+`grind+smt`), the theorem is proved again by `veil_bmc` with that solver. Veil reports the length,
+the trace's states and actions, and a `sat trace` with the steps it found. The trace
+widget in the infoview shows the same trace. Both leave out the stutters.
 
 The minimum is over every instantiation of the module (sort sizes, theory and
 typeclass instances) that the trace's assertions allow. To get the minimum for

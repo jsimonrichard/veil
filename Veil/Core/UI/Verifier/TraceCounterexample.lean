@@ -31,6 +31,7 @@ The naming conventions from TraceLang.lean are:
 - Tags: `_tr1_tag`, `_tr2_tag`, etc.
 - Params (specific action): `_tr{trIdx}_arg{argIdx}_{paramName}`
 - Params (any action): `_tr{trIdx}_act_{actionName}_arg{argIdx}_{paramName}`
+- Stutters (a slot of `any actions` that may take no step): `_tr{trIdx}_stutter`
 -/
 
 namespace Veil
@@ -301,6 +302,45 @@ def buildTraceFromModel (model : Model) (mod : Module) (numTransitions : Nat)
     labelType, labelExprs
     extraVals
   }
+
+/-! ## Stutters -/
+
+/-- The slot number `i` of a stutter flag `_tr{i}_stutter`. -/
+private def stutterSlot? (n : Name) : Option Nat := do
+  let .str .anonymous s := n | none
+  let rest ← s.dropPrefix? "_tr"
+  let idx ← rest.toString.dropSuffix? "_stutter"
+  idx.toString.toNat?
+
+/-- Whether a value the solver gave a `Bool` is `true`. -/
+def boolOfModelValue (v : Expr) : MetaM Bool := do
+  match (← whnfR v).consumeMData with
+  | .const ``Bool.true _ | .const ``True _ => return true
+  | .const ``Bool.false _ | .const ``False _ => return false
+  | _ => throwError "expected a Bool in the solver's model, got {v}"
+
+/-- Whether each slot with a stutter flag stutters (takes no step), by slot number. -/
+def VeilTrace.stutters (vt : VeilTrace) : MetaM (Std.HashMap Nat Bool) := do
+  let mut stutter := {}
+  for (nameExpr, v) in vt.extraVals do
+    let some n ← getExprName vt.ctx nameExpr | continue
+    let some idx := stutterSlot? n | continue
+    stutter := stutter.insert idx (← boolOfModelValue v)
+  return stutter
+
+/-- The trace without its stutters: the steps it takes. A stutter repeats the state before it,
+so dropping its slot, its label and its flag loses nothing. -/
+def VeilTrace.withoutStutters (vt : VeilTrace) : MetaM VeilTrace := do
+  let stutter ← vt.stutters
+  let mut stateExprs := vt.stateExprs.extract 0 1
+  let mut labelExprs := #[]
+  for i in [1:vt.stateExprs.size] do
+    unless stutter[i]?.getD false do
+      stateExprs := stateExprs.push vt.stateExprs[i]!
+      labelExprs := labelExprs.push vt.labelExprs[i - 1]!
+  let extraVals ← vt.extraVals.filterM fun (nameExpr, _) => do
+    return ((← getExprName vt.ctx nameExpr).bind stutterSlot?).isNone
+  return { vt with stateExprs, labelExprs, extraVals }
 
 /-! ## JSON Serialization -/
 
