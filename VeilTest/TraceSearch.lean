@@ -387,30 +387,14 @@ safety [single_leader] leader N ∧ leader M → N = M
 
 #gen_spec
 
+/-
+The ring is symmetric, so the solver may return the trace led by either node;
+which one it picks changes with unrelated changes to the solver or encoding.
+The inner `#guard_msgs` checks only the part of the result that does not depend
+on that choice (length, minimality theorem, query counts, instantiation), and
+passes the search trace through to the outer one, which checks it exactly.
+-/
 /--
-info: Found a trace with 3 steps in `any actions`, and none shorter (leader_elected_minimal). Solver queries: 5, unsatisfiable: 2.
-  Instantiation:
-    node = Fin 2
-  State 0 (via init):
-    leader = {}
-    pending = {}
-  State 1 (via send(n=1, next=0)):
-    leader = {}
-    pending = {(1, 0)}
-  State 2 (via recv(sender=1, n=0, next=1)):
-    leader = {}
-    pending = {(1, 1)}
-  State 3 (via recv(sender=1, n=1, next=0)):
-    leader = {1}
-    pending = {}
-Re-check with:
-sat trace [leader_elected] {
-  send
-  recv
-  recv
-  assert (∃ l, leader l)
-}
----
 trace: [veil.trace.search] at most 8 steps: a trace with 8
 [veil.trace.search] at most 7 steps: a trace with 7
 [veil.trace.search] at most 3 steps: a trace with 3
@@ -419,6 +403,12 @@ trace: [veil.trace.search] at most 8 steps: a trace with 8
 [veil.trace.search] 5 queries, 2 unsatisfiable
 -/
 #guard_msgs in
+/--
+info: Found a trace with 3 steps in `any actions`, and none shorter (leader_elected_minimal). Solver queries: 5, unsatisfiable: 2.
+  Instantiation:
+    node = Fin 2
+-/
+#guard_msgs (info, substring := true) in
 set_option trace.veil.trace.search true in
 sat trace [leader_elected] minimal {
   any actions
