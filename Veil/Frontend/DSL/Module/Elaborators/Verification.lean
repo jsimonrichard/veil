@@ -284,7 +284,6 @@ private def runFilteredInvariantCheck
 
 private def isInductionForAction (actionName : Name) : VCMetadata → Bool
   | .induction m => m.action == actionName
-  | .trace _ => false
 
 private def getCheckableAction? (mod : Module) (actionName : Name) : Option ProcedureSpecification :=
   mod.procedures.find? fun proc =>
