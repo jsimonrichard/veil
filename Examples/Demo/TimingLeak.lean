@@ -1,6 +1,7 @@
 module
 
 public import Veil
+public import Examples.Demo.TimingNI
 
 /-! # A timing side channel, measured by shortest traces
 
@@ -219,15 +220,12 @@ abbrev St := State (FieldAbstractType (Fin 2))
 def lowTh (a b : Theory (Fin 2)) : Prop := a.reader = b.reader ∧ a.owner = b.owner
 /-- The reader sees the same state: its loads, issued and retired. -/
 def low (s t : St) : Prop := s.pending = t.pending ∧ s.retired = t.retired
-/-- Some run of `n` steps retires the reader's load. -/
-def retiresIn (th : Theory (Fin 2)) (n : Nat) : Prop :=
-  ∃ s, sys.reachableIn th n s ∧ s.retired th.reader = true
-/-- The load retires in `n` steps, and in no fewer. -/
-def latencyIs (th : Theory (Fin 2)) (n : Nat) : Prop := retiresIn th n ∧ ∀ k < n, ¬ retiresIn th k
-/-- Timing non-interference, over pairs of theories. -/
-def timingNI : Prop :=
-  ∀ th₁ th₂, lowTh th₁ th₂ → (∀ s₁ s₂, sys.init th₁ s₁ → sys.init th₂ s₂ → low s₁ s₂) →
-    ∀ n₁ n₂, latencyIs th₁ n₁ → latencyIs th₂ n₂ → n₁ = n₂
+/-- The reader's load has retired. -/
+def loadRetired (th : Theory (Fin 2)) (s : St) : Prop := s.retired th.reader = true
+/-- Timing non-interference (`Timing.timingNI`, in `TimingNI.lean`): theories that differ only in
+the secret, from initial states the reader cannot tell apart, retire the load after the same least
+number of steps. -/
+def timingNI : Prop := Timing.timingNI sys loadRetired lowTh low
 
 /-- The reader cannot tell the initial states apart. -/
 theorem initial_states_low_equivalent (s₁ s₂ : St)
@@ -246,7 +244,10 @@ theorem timing_NI_fails : ¬ timingNI := fun h => by
 
 /-! No theorem takes the solver's word: the existence theorems replay the
 solver's trace in the kernel, and the minimality theorems are the solver's
-unsatisfiability proofs, reconstructed (`veil.smt.trust false`, set above). -/
+unsatisfiability proofs, reconstructed (`veil.smt.trust false`, set above).
+
+`TimingFixed.lean` fixes the cache so that the load always takes the slow path, and proves
+`Timing.timingNI` for it, for every number of cores. -/
 
 /--
 info: 'TimingLeak.timing_NI_fails' depends on axioms: [propext, Classical.choice, Quot.sound]
