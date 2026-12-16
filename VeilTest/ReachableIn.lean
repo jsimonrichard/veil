@@ -52,3 +52,20 @@ example : ∃ (s₀ : Nat) (steps : ModelChecker.StepList Nat Bool), counter.ass
     counter.init () s₀ ∧ steps.length = 2 ∧ ModelChecker.StepList.validFrom counter () s₀ steps ∧
     ModelChecker.StepList.lastFrom s₀ steps = 2 :=
   (ModelChecker.reachableIn_iff_validFrom counter () 2 2).1 counter_two_in_two
+
+/-! Lock-step simulation between two theories: a counter that starts at its theory `th`. Runs from
+`0` and from `5` take the same steps, so the states stay `5` apart. -/
+
+def startAt : RelationalTransitionSystem Nat Nat Bool where
+  assumptions _ := True
+  init th s := s = th
+  tr _ s inc s' := if inc then s' = s + 1 else s' = s
+
+theorem startAt_shift {n s : Nat} (h : startAt.reachableIn 0 n s) :
+    ∃ t, startAt.reachableIn 5 n t ∧ t = s + 5 := by
+  refine startAt.reachableIn_simulate (fun s t => t = s + 5) ?_ ?_ h
+  · intro s _ hs
+    exact ⟨trivial, s + 5, by simp_all [startAt], rfl⟩
+  · rintro s t s' rfl ⟨inc, hinc⟩
+    refine ⟨s' + 5, ⟨inc, ?_⟩, rfl⟩
+    cases inc <;> simp_all [startAt] <;> omega

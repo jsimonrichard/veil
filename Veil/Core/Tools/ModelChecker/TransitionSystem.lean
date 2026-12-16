@@ -175,6 +175,41 @@ theorem stepsIn_padded (sys : RelationalTransitionSystem ρ σ l) (th : ρ) {n :
       simp only [this, ite_false]
       exact hend (m - 1) (by omega)
 
+/-! ### Lock-step simulation
+
+Two theories of one system, related by `R` on states: each step under `th₁` from a state related to
+`s₂` is matched by a step under `th₂` from `s₂` that keeps the states related. Then every path of
+`n` steps under `th₁` is matched by one of `n` steps under `th₂`. This is the step of a proof that a
+property of the number of steps (such as the time until an event) is the same for both theories. -/
+
+/-- A path of `n` steps under `th₁` from a state related to `s₂` is matched by a path of `n` steps
+under `th₂` from `s₂`, ending in related states. -/
+theorem stepsIn_simulate (sys : RelationalTransitionSystem ρ σ l) {th₁ th₂ : ρ} (R : σ → σ → Prop)
+    (hstep : ∀ s₁ s₂ s₁', R s₁ s₂ → sys.next th₁ s₁ s₁' → ∃ s₂', sys.next th₂ s₂ s₂' ∧ R s₁' s₂')
+    {n : Nat} {s₁ s₁' : σ} (h : sys.stepsIn th₁ s₁ n s₁') :
+    ∀ {s₂}, R s₁ s₂ → ∃ s₂', sys.stepsIn th₂ s₂ n s₂' ∧ R s₁' s₂' := by
+  induction h with
+  | refl s => exact fun hR => ⟨_, .refl _, hR⟩
+  | step n s s' s'' hn _ ih =>
+    intro s₂ hR
+    obtain ⟨t', ht', hR'⟩ := hstep s s₂ s' hR hn
+    obtain ⟨t'', ht'', hR''⟩ := ih hR'
+    exact ⟨t'', .step n s₂ t' t'' ht' ht'', hR''⟩
+
+/-- A state reachable in `n` steps under `th₁` is related to one reachable in `n` steps under `th₂`,
+when every initial state of `th₁` is related to one of `th₂` and the steps are simulated. -/
+theorem reachableIn_simulate (sys : RelationalTransitionSystem ρ σ l) {th₁ th₂ : ρ}
+    (R : σ → σ → Prop)
+    (hinit : ∀ s₁, sys.assumptions th₁ → sys.init th₁ s₁ →
+      sys.assumptions th₂ ∧ ∃ s₂, sys.init th₂ s₂ ∧ R s₁ s₂)
+    (hstep : ∀ s₁ s₂ s₁', R s₁ s₂ → sys.next th₁ s₁ s₁' → ∃ s₂', sys.next th₂ s₂ s₂' ∧ R s₁' s₂')
+    {n : Nat} {s₁ : σ} (h : sys.reachableIn th₁ n s₁) :
+    ∃ s₂, sys.reachableIn th₂ n s₂ ∧ R s₁ s₂ := by
+  obtain ⟨s₀, has, hinit₀, hs⟩ := (sys.reachableIn_iff_stepsIn th₁ n s₁).1 h
+  obtain ⟨has₂, t₀, ht₀, hR₀⟩ := hinit s₀ has hinit₀
+  obtain ⟨t, ht, hR⟩ := sys.stepsIn_simulate R hstep hs hR₀
+  exact ⟨t, (sys.reachableIn_iff_stepsIn th₂ n t).2 ⟨t₀, has₂, ht₀, ht⟩, hR⟩
+
 end RelationalTransitionSystem
 
 /-- An enumerable transition system that tracks execution outcomes including
