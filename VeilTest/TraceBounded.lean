@@ -120,6 +120,104 @@ sat trace [total] minimal {
 #guard_msgs in
 #print axioms total_minimal
 
+-- The theorems are stated over reachability: the first segment from an initial state, the second as
+-- a path between two states, and the minimum bounds their steps together.
+/--
+info: TraceBounded.total_minimal (th : Theory) (k₁ k₂ : Nat) :
+  k₁ + k₂ < 3 →
+    ∀ (st1 st2 : State FieldAbstractType),
+      ¬(relationalTransitionSystem.reachableIn th k₁ st1 ∧
+          (fun th st =>
+                Theory.casesOn (readFrom th)
+                  (State.casesOn (getFrom st) fun stage_conc =>
+                    let stage := FieldRepresentation.get stage_conc;
+                    let χ := FieldAbstractType;
+                    stage ≥ 1))
+              th st1 ∧
+            relationalTransitionSystem.stepsIn th st1 k₂ st2 ∧
+              (fun th st =>
+                  Theory.casesOn (readFrom th)
+                    (State.casesOn (getFrom st) fun stage_conc =>
+                      let stage := FieldRepresentation.get stage_conc;
+                      let χ := FieldAbstractType;
+                      stage = 3))
+                th st2)
+-/
+#guard_msgs in
+#check total_minimal
+
+-- A segment's cap that the bound on all the steps does not imply stays a hypothesis.
+/--
+info: TraceBounded.split_minimal (th : Theory) (k₁ k₂ : Nat) :
+  k₁ + k₂ < 4 →
+    k₁ ≤ 2 →
+      ∀ (st1 st2 : State FieldAbstractType),
+        ¬(relationalTransitionSystem.reachableIn th k₁ st1 ∧
+            (fun th st =>
+                  Theory.casesOn (readFrom th)
+                    (State.casesOn (getFrom st) fun stage_conc =>
+                      let stage := FieldRepresentation.get stage_conc;
+                      let χ := FieldAbstractType;
+                      stage = 1))
+                th st1 ∧
+              relationalTransitionSystem.stepsIn th st1 k₂ st2 ∧
+                (fun th st =>
+                    Theory.casesOn (readFrom th)
+                      (State.casesOn (getFrom st) fun stage_conc =>
+                        let stage := FieldRepresentation.get stage_conc;
+                        let χ := FieldAbstractType;
+                        stage = 4))
+                  th st2)
+-/
+#guard_msgs in
+#check split_minimal
+
+-- One step in all: the query that proves the minimum unrolls each segment to no slot.
+/--
+info: Found a trace with 1 step in its `any` lines, and none shorter (first_step_minimal). Solver queries: 2, unsatisfiable: 1.
+  State 0 (via init):
+    stage = 0
+  State 1 (via advance):
+    stage = 1
+Re-check with:
+sat trace [first_step] {
+  advance
+  assert (stage ≥ 1)
+  assert (stage ≥ 1)
+}
+-/
+#guard_msgs in
+sat trace [first_step] minimal {
+  any 3 or fewer actions
+  assert (stage ≥ 1)
+  any 3 or fewer actions
+  assert (stage ≥ 1)
+}
+
+/--
+info: TraceBounded.first_step_minimal (th : Theory) (k₁ k₂ : Nat) :
+  k₁ + k₂ < 1 →
+    ∀ (st1 st2 : State FieldAbstractType),
+      ¬(relationalTransitionSystem.reachableIn th k₁ st1 ∧
+          (fun th st =>
+                Theory.casesOn (readFrom th)
+                  (State.casesOn (getFrom st) fun stage_conc =>
+                    let stage := FieldRepresentation.get stage_conc;
+                    let χ := FieldAbstractType;
+                    stage ≥ 1))
+              th st1 ∧
+            relationalTransitionSystem.stepsIn th st1 k₂ st2 ∧
+              (fun th st =>
+                  Theory.casesOn (readFrom th)
+                    (State.casesOn (getFrom st) fun stage_conc =>
+                      let stage := FieldRepresentation.get stage_conc;
+                      let χ := FieldAbstractType;
+                      stage ≥ 1))
+                th st2)
+-/
+#guard_msgs in
+#check first_step_minimal
+
 /--
 info: No trace with `any 2 or fewer actions` (too_slow).
 -/

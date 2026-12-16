@@ -713,9 +713,34 @@ since traces are read from its models; with another `veil.solver` (such as
 the trace's states and actions, and a `sat trace` with the steps it found. The trace
 widget in the infoview shows the same trace. Both leave out the stutters.
 
+The theorems are stated over the module's step-counted reachability, line by
+line of the trace, and not over the slots of the queries. With `sys` the
+module's `relationalTransitionSystem`, a shortest trace of 3 steps gives
+
+```lean
+leader_elected : ∃ … th st1, sys.reachableIn th 3 st1 ∧ (∃ l, leader l) -- at st1
+leader_elected_minimal :
+  ∀ … th (k : Nat), k < 3 → ∀ st1, ¬ (sys.reachableIn th k st1 ∧ (∃ l, leader l))
+```
+
+where `…` are the module's sorts and typeclass instances. Each line of the
+trace becomes one conjunct:
+
+- an `any` line that starts the trace: `sys.reachableIn th k st`; a later one:
+  `sys.stepsIn th st k st'`, a path of `k` steps between two states;
+- `any action`: `sys.next th st st'`; `any n actions`: `sys.stepsIn th st n st'`;
+- an action `a`: `∃ args, sys.tr th st (Label.a args) st'`;
+- `assert P`: `P` in the current state, and, when no `any` line starts the
+  trace, `sys.assumptions th ∧ sys.init th st0` first.
+
+The minimality theorem bounds the steps of all `any` lines together
+(`k₁ + k₂ < n`), and each line by its own bound when the total does not imply
+it. The theorem of an `unsat trace` has the hypothesis `kᵢ ≤ capᵢ` for each
+line. A trace without `any … actions` lines keeps the statement of the query.
+
 The minimum is over every instantiation of the module (sort sizes, theory and
 typeclass instances) that the trace's assertions allow. To get the minimum for
-one particular configuration, pin it down with assertions on the initial state.
+one particular configuration, state the trace `for` it (see below).
 
 In an `unsat trace`, each of these lines means every length within its bound,
 all checked by a single query. Prefer `any n or fewer actions`, which states the
@@ -763,8 +788,13 @@ sat trace [victim_retires] minimal for victimTh {
 }
 ```
 
-The theorems are then about `victimTh` alone: `victim_retires` says a trace of
-`n` steps exists for it, and `victim_retires_minimal` that none shorter does.
+The theorems are then about `victimTh` alone, with no sort or theory quantified:
+
+```lean
+victim_retires : ∃ st1, sys.reachableIn victimTh 4 st1 ∧ retired reader -- at st1
+victim_retires_minimal :
+  ∀ (k : Nat), k < 4 → ∀ st1, ¬ (sys.reachableIn victimTh k st1 ∧ retired reader)
+```
 Without `for`, the minimum is over every theory the assertions allow, which can
 be smaller than the minimum for any one theory.
 

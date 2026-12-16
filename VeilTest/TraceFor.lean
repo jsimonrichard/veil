@@ -102,17 +102,51 @@ sat trace [any_reach] minimal {
   assert (visited target)
 }
 
--- The theorems are stated for the theory: no sort or theory is quantified.
+-- The theorems are stated over reachability, for the theory: no sort or theory is quantified, and
+-- no unrolled step of the solver's query (tag, stutter) appears.
 /--
-info: TraceFor.slow_reach_minimal (ActionTag : Type) (__veil_tag : ActionTag_EnumClass ActionTag) (_tr1_tag : ActionTag)
-  (_tr1_act_visit_arg0_n : Fin 2) (_tr1_stutter : Bool) (st0 st1 : State (FieldAbstractType (Fin 2))) :
-  ¬((⋯.assumptions ⋯ ∧ ⋯.init ⋯ st0) ∧ (⋯ ∨ ⋯) ∧ ⋯ ⋯ st1)
+info: TraceFor.slow_reach :
+  ∃ st1,
+    (relationalTransitionSystem (Fin 2)).reachableIn { target := Fin.ofNat 2 1, slow := true } 2 st1 ∧
+      (fun th st =>
+          Theory.casesOn (readFrom th) fun target slow =>
+            State.casesOn (getFrom st) fun visited_conc ready_conc =>
+              let visited := FieldRepresentation.get visited_conc;
+              let ready := FieldRepresentation.get ready_conc;
+              let χ := FieldAbstractType (Fin 2);
+              visited target = true)
+        { target := Fin.ofNat 2 1, slow := true } st1
 -/
 #guard_msgs in
-set_option pp.proofs false in
-set_option pp.deepTerms false in
-set_option pp.deepTerms.threshold 3 in
+#check slow_reach
+
+/--
+info: TraceFor.slow_reach_minimal (k : Nat) :
+  k < 2 →
+    ∀ (st1 : State (FieldAbstractType (Fin 2))),
+      ¬((relationalTransitionSystem (Fin 2)).reachableIn { target := Fin.ofNat 2 1, slow := true } k st1 ∧
+          (fun th st =>
+              Theory.casesOn (readFrom th) fun target slow =>
+                State.casesOn (getFrom st) fun visited_conc ready_conc =>
+                  let visited := FieldRepresentation.get visited_conc;
+                  let ready := FieldRepresentation.get ready_conc;
+                  let χ := FieldAbstractType (Fin 2);
+                  visited target = true)
+            { target := Fin.ofNat 2 1, slow := true } st1)
+-/
+#guard_msgs in
 #check slow_reach_minimal
+
+/-! Other proofs use them as statements about `reachableIn`, without unfolding anything. -/
+
+example : ∃ s, (relationalTransitionSystem (Fin 2)).reachableIn slowTh 2 s ∧
+    s.visited slowTh.target = true := by
+  obtain ⟨s, hr, hv⟩ := slow_reach
+  exact ⟨s, hr, hv⟩
+
+example : ∀ k < 2, ∀ s, (relationalTransitionSystem (Fin 2)).reachableIn slowTh k s →
+    s.visited slowTh.target ≠ true :=
+  fun k hk s hr hv => slow_reach_minimal k hk s ⟨hr, hv⟩
 
 -- The existence theorem does not depend on the solver: it replays the trace.
 /--

@@ -29,6 +29,8 @@ public meta import Veil.Frontend.DSL.Tactic
 public import Veil.Frontend.DSL.State.Instances
 public import Veil.Frontend.DSL.State.Repr
 public meta import Veil.Core.Tools.ModelChecker.Symbolic.TraceLang
+-- The lemmas that the theorems of trace commands are proved with.
+public import Veil.Core.Tools.ModelChecker.Symbolic.TraceReachability
 public meta import Veil.Core.Tools.Verifier.TheoremDischarger
 
 public meta section

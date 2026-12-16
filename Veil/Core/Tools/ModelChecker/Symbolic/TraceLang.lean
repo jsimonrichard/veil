@@ -197,8 +197,8 @@ structure TraceElabState where
   binders : BinderAccum := {}
   /-- The segment and stutter flag of the previous slot, when it was a slot of a segment. -/
   prevStutter : Option (Nat × Ident) := none
-  /-- The stutter flags of the slots so far. -/
-  stutters : Array Ident := #[]
+  /-- The stutter flags of the slots so far, with their segments. -/
+  stutters : Array (Nat × Ident) := #[]
 
 /-- Get current and next state, returning updated state list -/
 def TraceElabState.advance (s : TraceElabState) : Option (Ident × Ident × TraceElabState) :=
@@ -219,7 +219,7 @@ structure TraceElabCtx where
 def stutterIdent (trIdx : Nat) : Ident := mkIdent <| Name.mkSimple s!"_tr{trIdx}_stutter"
 
 /-- Process a transition (specific or any action), returning assertion and binders -/
-private def processTransition (ctx : TraceElabCtx) (curr next : Ident) (trIdx : Nat)
+private def processTransition (ctx : TraceElabCtx) (curr next : TSyntax `term) (trIdx : Nat)
     : TraceSpecLine → TermElabM (TSyntax `term × BinderAccum)
   | .action actionName => do
     let proc := ctx.mod.actions.find? (·.name == actionName)
@@ -274,7 +274,7 @@ private def processLine (ctx : TraceElabCtx) (s : TraceElabState) : TraceSpecLin
         if prevSeg == seg then
           assertions := assertions.push (← `(term| $prev = true → $stutter = true))
       prevStutter := some (seg, stutter)
-      stutters := stutters.push stutter
+      stutters := stutters.push (seg, stutter)
     return { s' with assertions, binders := s'.binders ++ newBinders, prevStutter, stutters }
 
 /-- Extract structured JSON trace from a discharger result (if SAT). -/
@@ -471,9 +471,16 @@ def mkTraceStatement (mod : Module) (expandedSpec : TraceSpec) (existential : Bo
 
   let mut assertions := finalState.assertions
   if let some m := maxSteps? then
-    let steps ← finalState.stutters.mapM fun s => `(term| (if $s = true then 0 else 1))
-    let some first := steps[0]? | throwError "bug: a bound on the steps of a trace without stutters"
-    let total ← steps[1:].foldlM (fun acc t => `(term| $acc + $t)) first
+    -- The steps of each segment, `0 + s₁ + … + sₖ`: `TraceReachability.slotSteps` unfolds to it.
+    let segments := finalState.stutters.foldl (init := #[]) fun (acc : Array (Nat × Array Ident)) (seg, s) =>
+      match acc.back? with
+      | some (seg', ss) => if seg' == seg then acc.pop.push (seg, ss.push s) else acc.push (seg, #[s])
+      | none => #[(seg, #[s])]
+    let zero ← `(term| (0 : Nat))
+    let segSums ← segments.mapM fun (_, ss) =>
+      ss.foldlM (fun acc s => `(term| $acc + (if $s = true then 0 else 1))) zero
+    let some first := segSums[0]? | throwError "bug: a bound on the steps of a trace without stutters"
+    let total ← segSums[1:].foldlM (fun acc t => `(term| $acc + $t)) first
     assertions := assertions.push (← `(term| ($total : Nat) ≤ $(quote m)))
   let conjunction ← repeatedAnd assertions
   let actionTagBinders ← if mod.actions.isEmpty then pure #[] else mkActionTagBinders
@@ -580,6 +587,497 @@ def mkTraceStatementExpr (mod : Module) (expandedSpec : TraceSpec) (existential 
   let e ← instantiateTraceStatement mod ct e
   return (← if existential then existsOfForallNot e else pure e, numTransitions)
 
+/-! ## Reachability statements
+
+The theorems of a trace with segments are stated over `RelationalTransitionSystem.reachableIn` and
+`RelationalTransitionSystem.stepsIn`, line by line of the spec, without the slots, tags and stutters
+of the query the solver is asked:
+
+* an initial state: `sys.assumptions th ∧ sys.init th st0`;
+* a segment: `sys.stepsIn th st k st'`, where `k` is the number of steps it takes; a segment that
+  starts the trace is `sys.reachableIn th k st'` instead, and has no initial state before it;
+* `any action`: `sys.next th st st'`; `any n actions`: `sys.stepsIn th st n st'`;
+* an action `a`: `∃ args, sys.tr th st (Label.a args) st'`;
+* `assert P`: `P` in the current state.
+
+Each theorem is proved from the theorem of the unrolled query (`proveReachForall`,
+`proveReachExists`), so the kernel checks the connection. -/
+
+/-- What a reachability statement says about the number of steps of the segments. -/
+inductive SegmentSteps where
+  /-- Segment `j` takes `counts[j]` steps: the existence theorem. -/
+  | exactly (counts : Array Nat)
+  /-- Fewer than `n` steps in all, segment `j` at most `caps[j]`: the minimality theorem. -/
+  | below (n : Nat) (caps : Array Nat)
+  /-- Segment `j` takes at most `caps[j]` steps: the theorem of an `unsat trace`. -/
+  | within (caps : Array Nat)
+
+/-- `n` in subscript digits. -/
+private def subscriptDigits (n : Nat) : String :=
+  String.ofList <| (toString n).toList.map fun c => Char.ofNat (c.toNat - '0'.toNat + 0x2080)
+
+/-- The variables for the number of steps of the segments: `k`, or `k₁ … kₘ` for several. -/
+def segmentStepsIdents (numSegments : Nat) : Array Ident :=
+  if numSegments == 1 then #[mkIdent `k]
+  else (Array.range numSegments).map fun j => mkIdent (Name.mkSimple s!"k{subscriptDigits (j + 1)}")
+
+/-- The state `st{i}`. -/
+private def stIdent (i : Nat) : Ident := mkIdent (Name.mkSimple s!"st{i}")
+
+/-- Whether `n` is the name of a state, `st{i}`. -/
+private def isStateName (n : Name) : Bool :=
+  match n with
+  | .str .anonymous s => s.startsWith "st" && !(s.drop 2).isEmpty && (s.drop 2).all Char.isDigit
+  | _ => false
+
+/-- The hypotheses on the numbers of steps `ks` of the segments. A segment's cap is left out when
+the bound on all the steps implies it. -/
+private def segmentStepsHyps (ks : Array Ident) : SegmentSteps → TermElabM (Array Term)
+  | .exactly _ => pure #[]
+  | .below n caps => do
+    let k₀ : Ident := ks[0]?.getD (mkIdent `k)
+    let total ← ks[1:].toArray.foldlM (init := (k₀ : Term)) fun acc k => `(term| $acc + $k)
+    let mut hyps := #[← `(term| $total < $(quote n))]
+    for h : j in [:caps.size] do
+      if caps[j] + 1 < n then hyps := hyps.push (← `(term| $(ks[j]?.getD (mkIdent `k)) ≤ $(quote caps[j])))
+    return hyps
+  | .within caps => caps.mapIdxM fun j c => `(term| $(ks[j]?.getD (mkIdent `k)) ≤ $(quote c))
+
+/-- The reachability statement of `spec` (see above): `∃ …, chain` when `existential`, and otherwise
+`∀ … ks, hyps → ∀ states, ¬ chain`. -/
+def mkReachStatement (mod : Module) (spec : TraceSpec) (steps : SegmentSteps) (existential : Bool) :
+    TermElabM Term := do
+  let sorts ← mod.uninterpretedParamIdents
+  let theoryId := mkIdent `th
+  let theoryT ← mod.theoryStx
+  let stateT ← `(term| $(mkIdent stateName) ($fieldAbstractDispatcher $sorts*))
+  let rtsExpr ← `(term| @$assembledRTS $sorts*)
+  let ctx : TraceElabCtx := { mod, rtsExpr, theoryId, theoryT, stateT, sorts }
+  let ks := segmentStepsIdents (spec.filter (·.isSegment)).length
+  let leading := spec.head?.any (·.isSegment)
+  let mut states : Array Ident := #[]
+  let mut conj : Array Term := #[]
+  let mut i := 0
+  let mut cur := stIdent 0
+  if !leading then
+    states := states.push cur
+    conj := conj.push (← `(term| ($rtsExpr).$(mkIdent `assumptions) $theoryId ∧
+      ($rtsExpr).$(mkIdent `init) $theoryId $cur))
+  let mut j := 0
+  for line in spec do
+    if let .assertion t := line then
+      conj := conj.push (← processAssertion ctx cur t)
+      continue
+    i := i + 1
+    let next := stIdent i
+    states := states.push next
+    match line with
+    | .action a =>
+      let some act := mod.actions.find? (·.name == a)
+        | throwError s!"action '{a}' not found. Available: {mod.actions.map (·.name)}"
+      let (_, params) ← mod.declarationAllParams act.name act.declarationKind
+      let args := params.map (mkIdent ·.name)
+      let tr ← `(term| ($rtsExpr).$(mkIdent `tr) $theoryId $cur ($(mkIdent (labelTypeName ++ a)) $args*) $next)
+      conj := conj.push (← params.foldrM (init := tr) fun p body =>
+        `(term| ∃ ($(mkIdent p.name):ident : $(p.type)), $body))
+    | .anyAction => conj := conj.push (← `(term| ($rtsExpr).$(mkIdent `next) $theoryId $cur $next))
+    | .anyNActions n =>
+      conj := conj.push (← `(term| ($rtsExpr).$(mkIdent `stepsIn) $theoryId $cur $(quote n) $next))
+    | .anyActions | .anyNOrFewerActions _ =>
+      let k : Term ← match steps with
+        | .exactly counts => `(term| ($(quote counts[j]!) : Nat))
+        | _ => pure ks[j]!
+      if leading && j == 0 then
+        conj := conj.push (← `(term| ($rtsExpr).$(mkIdent `reachableIn) $theoryId $k $next))
+      else
+        conj := conj.push (← `(term| ($rtsExpr).$(mkIdent `stepsIn) $theoryId $cur $k $next))
+      j := j + 1
+    | .anyActionOrStutter _ | .assertion _ => throwError "bug: an unrolled line in a trace spec: {line}"
+    cur := next
+  let chain ← repeatedAnd conj
+  let modBinders ← collectModuleBinders mod
+  let exBinders := modBinders.map (·.2)
+  let allBinders := modBinders.map (·.1)
+  let stateBinders := states.map identToBinderIdent
+  if existential then
+    `(∃ $[$exBinders]* ($(identToBinderIdent theoryId) : $theoryT) ($[$stateBinders]* : $stateT), $chain)
+  else
+    let body ← `(∀ ($[$states]* : $stateT), ¬ $chain)
+    let body ← (← segmentStepsHyps ks steps).foldrM (fun h b => `($h → $b)) body
+    if steps matches .exactly _ || ks.isEmpty then
+      `(∀ $[$allBinders]* ($theoryId:ident : $theoryT), $body)
+    else
+      `(∀ $[$allBinders]* ($theoryId:ident : $theoryT) ($[$ks]* : Nat), $body)
+
+/-- The reachability statement of `spec`, elaborated, and for the theory `ct?` if given. -/
+def mkReachStatementExpr (mod : Module) (spec : TraceSpec) (steps : SegmentSteps)
+    (existential : Bool) (ct? : Option ConcreteTheory := none) : TermElabM Expr := do
+  let e ← elabTraceStatement (← mkReachStatement mod spec steps (existential && ct?.isNone))
+  let some ct := ct? | return e
+  let e ← instantiateTraceStatement mod ct e
+  if existential then existsOfForallNot e else pure e
+
+/-- The names of the leading `∀` binders of `e`. -/
+private partial def forallBinderNames (e : Expr) (acc : Array Name := #[]) : Array Name :=
+  match e with
+  | .forallE n _ b _ => forallBinderNames b (acc.push n)
+  | .mdata _ e => forallBinderNames e acc
+  | _ => acc
+
+/-- The names of the leading `∃` binders of `e`. -/
+private partial def existsBinderNames (e : Expr) (acc : Array Name := #[]) : Array Name :=
+  match e.consumeMData.getAppFnArgs with
+  | (``Exists, #[_, .lam n _ b _]) => existsBinderNames b (acc.push n)
+  | _ => acc
+
+/-- `⟨x₁, …, xₙ⟩`, or `x₁` alone. -/
+private def anonymousTuple (xs : Array Term) : TermElabM Term :=
+  if h : xs.size = 1 then pure xs[0] else `(⟨$xs,*⟩)
+
+/-- `obtain ⟨x₁, …, xₙ⟩ := e`, or `have x₁ := e` for one. -/
+private def obtainTuple (xs : Array Ident) (e : Term) : TermElabM (TSyntax `tactic) := do
+  if h : xs.size = 1 then return ← `(tactic| have $(xs[0]) := $e)
+  let pats ← xs.mapM fun x => `(Lean.Parser.Tactic.rcasesPatLo| $x:ident)
+  `(tactic| obtain ⟨$[$pats],*⟩ := $e)
+
+/-- The context for the transitions in a proof about the trace of `mod`: the sorts and the theory are
+those the proof has, the module's variables or those of `ct?`. -/
+private def proofTraceCtx (mod : Module) (ct? : Option ConcreteTheory) : TermElabM TraceElabCtx := do
+  -- The sorts are the module's sort variables; for `ct?`, the proof binds them to its sorts (`sortLets`).
+  let sorts := (← mod.uninterpretedParamIdents).map (⟨·.raw⟩ : Ident → Term)
+  let theoryId ← match ct? with
+    | some ct => Term.exprToSyntax ct.value
+    | none => pure (mkIdent `th : Term)
+  return { mod, rtsExpr := ← `(term| @$assembledRTS $sorts*), theoryId, theoryT := ← `(term| _),
+           stateT := ← `(term| _), sorts := #[] }
+
+/-- The names of the binders `processTransition` gives slot `trIdx` of any action, without its stutter
+flag: its tag, and the arguments of each action (as `mkParamBinders` names them). -/
+private def slotBinderNames (mod : Module) (trIdx : Nat) : TermElabM (Array Name) := do
+  let mut names := #[Name.mkSimple s!"_tr{trIdx}_tag"]
+  for act in mod.actions do
+    let (_, params) ← mod.declarationAllParams act.name act.declarationKind
+    for h : idx in [:params.size] do
+      names := names.push (Name.mkSimple s!"_tr{trIdx}_act_{act.name}_arg{idx}_{params[idx].name}")
+  return names
+
+/-- A tactic as a tactic sequence. -/
+private def seqOf (tac : TSyntax `tactic) : TermElabM (TSyntax ``Lean.Parser.Tactic.tacticSeq) :=
+  `(Lean.Parser.Tactic.tacticSeq| $tac:tactic)
+
+/-- For the theory `ct?`, tactics that bind the module's sort variables to its sorts, so that the
+types of the actions' arguments, which mention the sort variables, mean the theory's sorts. -/
+private def sortLets (mod : Module) (ct? : Option ConcreteTheory) : TermElabM (Array (TSyntax `tactic)) := do
+  let some ct := ct? | return #[]
+  let sortIdents ← mod.uninterpretedParamIdents
+  unless sortIdents.size == ct.sorts.size do
+    throwError "bug: the module has {sortIdents.size} sorts, and the theory of `for` {ct.sorts.size}"
+  (sortIdents.zip ct.sorts).mapM fun (x, s) => do
+    `(tactic| let $x:ident := $(← Term.exprToSyntax s))
+
+/-- The constructor of the module's tag type for action `a`. -/
+private def tagMember (a : Name) : Ident := mkIdent (actionTagEnumInstName ++ a)
+
+/-- `Or.inr (… (Or.inl x))`: the proof of the `i`-th of `n` disjuncts, `repeatedOr` style. -/
+private def injectDisjunct (i n : Nat) (x : Term) : TermElabM Term := do
+  let mut pf ← if i + 1 == n then pure x else `(Or.inl $x)
+  for _ in [:i] do pf ← `(Or.inr $pf)
+  return pf
+
+/-- A tactic that proves `∃ tag args, disj` (the slot `trIdx` of any action, as `processTransition`
+states it, with `stutter?` the value of its stutter flag) from `hstep`, a proof that the slot steps
+(`sys.next th a b`), or with a stutter flag from `hslot` (`padded_slot`). -/
+private def slotWitnessTactic (mod : Module) (hstep : Term) (stutter? : Option (Term × Ident × Term)) :
+    TermElabM (TSyntax `tactic) := do
+  let acts := mod.actions
+  let paramsOf ← acts.mapM fun act => do
+    return (← mod.declarationAllParams act.name act.declarationKind).2
+  -- The witness for action `ai`, with the arguments `xs` of its label.
+  let witness (ai : Nat) (xs : Array Ident) (proof : Term) : TermElabM Term := do
+    let mut ws : Array Term := #[tagMember acts[ai]!.name]
+    for bi in [:acts.size] do
+      for pi in [:paramsOf[bi]!.size] do
+        ws := ws.push (← if bi == ai then pure (xs[pi]! : Term) else `(default))
+    `(⟨$(ws.push proof),*⟩)
+  let hl := mkIdent `hl
+  let mut alts : Array (TSyntax `rcasesPat) := #[]
+  let mut exacts : Array (TSyntax `tactic) := #[]
+  for ai in [:acts.size] do
+    let xs := (Array.range paramsOf[ai]!.size).map fun pi => mkIdent (Name.mkSimple s!"x{pi}")
+    let pats ← xs.mapM fun x => `(Lean.Parser.Tactic.rcasesPatLo| $x:ident)
+    alts := alts.push (← `(rcasesPat| ⟨$[$pats],*⟩))
+    let inner ← injectDisjunct ai acts.size (← `(⟨rfl, $hl⟩))
+    let proof ← match stutter? with
+      | some (_, hu, _) => `(Or.inr ⟨$hu, $inner⟩)
+      | none => pure inner
+    exacts := exacts.push (← `(tactic| exact $(← witness ai xs proof)))
+  let med ← `(Lean.Parser.Tactic.rcasesPatMed| $[$alts]|*)
+  let lo ← `(Lean.Parser.Tactic.rcasesPatLo| $med:rcasesPatMed)
+  let l := mkIdent `l
+  let stepTac ← `(tactic| (obtain ⟨$l:ident, $hl:ident⟩ := $hstep; rcases $l:ident with $lo; $[$exacts];*))
+  let some (hslot, hu, stVal) := stutter? | return stepTac
+  let stutterWitness ← do
+    let mut ws : Array Term := #[tagMember acts[0]!.name]
+    for ps in paramsOf do for _ in ps do ws := ws.push (← `(default))
+    `(⟨$(ws.push (← `(Or.inl ⟨$hu, ($hslot).2 $hu⟩))),*⟩)
+  -- `hstep` is `(hslot).1 hu`, about `hu`; the first case is the step, the second the stutter.
+  `(tactic| (rcases Bool.eq_false_or_eq_true $stVal with $hu:ident | $hu:ident; exact $stutterWitness; $stepTac))
+
+/-- Prove `clean`, the reachability statement `∀ …, ¬ chain` of `spec` (`.below` or `.within`), from
+`proof` of the unrolled query `∀ …, ¬ conj` that the solver refuted: the spec with segment `j`
+unrolled to `slots[j]` slots, a step or a stutter each, and with their steps bounded by `bound?` in all
+when that is given. -/
+def proveReachForall (mod : Module) (spec : TraceSpec) (slots : Array Nat) (bound? : Option Nat)
+    (ct? : Option ConcreteTheory) (clean unrolled proof : Expr) : TermElabM Expr := do
+  let ctx ← proofTraceCtx mod ct?
+  let ks := segmentStepsIdents slots.size
+  let introNames := (forallBinderNames clean).mapIdx fun i n =>
+    if n.hasMacroScopes || n.isAnonymous then Name.mkSimple s!"hb{i}" else n
+  let hc := mkIdent `hc
+  let c (i : Nat) : Ident := mkIdent (Name.mkSimple s!"c{i}")
+  let mut tacs : Array (TSyntax `tactic) := #[]
+  let mut vals : Std.HashMap Name Term := {}
+  let mut conj : Array Term := #[]
+  let mut ci := 0
+  let mut t := 1
+  let mut u := 0
+  let mut i := 0
+  let mut cur : Term := stIdent 0
+  let mut boundTerms : Array (Ident × Nat) := #[]
+  -- The start: an initial state, or a leading segment from one.
+  let leading := spec.head?.any (·.isSegment)
+  let mut leadingPath : Option Term := none
+  if leading then
+    let (σ₀, has, hinit, hp) := (mkIdent `σ₀, mkIdent `has, mkIdent `hinit, mkIdent `hp)
+    tacs := tacs.push (← `(tactic| obtain ⟨$σ₀:ident, $has:ident, $hinit:ident, $hp:ident⟩ :=
+      ($(mkIdent ``RelationalTransitionSystem.reachableIn_iff_stepsIn) _ _ _ _).1 $(c 0)))
+    conj := conj.push (← `(⟨$has, $hinit⟩))
+    cur := σ₀
+    leadingPath := some hp
+    ci := 1
+  else
+    conj := conj.push (c 0)
+    ci := 1
+  vals := vals.insert `st0 cur
+  let mut j := 0
+  for line in spec do
+    match line with
+    | .assertion _ =>
+      conj := conj.push (c ci)
+      ci := ci + 1
+    | .action a =>
+      let some act := mod.actions.find? (·.name == a) | throwError "bug: unknown action {a}"
+      let (_, params) ← mod.declarationAllParams act.name act.declarationKind
+      let argNames := params.mapIdx fun idx p => Name.mkSimple s!"_tr{t}_arg{idx}_{p.name}"
+      let h := mkIdent (Name.mkSimple s!"h{t}")
+      tacs := tacs.push (← obtainTuple ((argNames.map mkIdent).push h) (c ci))
+      for n in argNames do vals := vals.insert n (mkIdent n)
+      vals := vals.insert (Name.mkSimple s!"_tr{t}_tag") (tagMember a)
+      conj := conj.push (← `(⟨rfl, $h⟩))
+      i := i + 1
+      cur := stIdent i
+      u := u + 1
+      vals := vals.insert (Name.mkSimple s!"st{u}") cur
+      t := t + 1
+      ci := ci + 1
+    | .anyAction | .anyNActions _ | .anyActions | .anyNOrFewerActions _ =>
+      -- A path from `cur` to `next` of `k` steps, unrolled to `S` slots (stutters after `k`).
+      i := i + 1
+      let next : Term := stIdent i
+      let (path, k, S, stutter) ← match line with
+        | .anyAction => pure ((c ci : Term), (none : Option Ident), 1, false)
+        | .anyNActions n => pure ((c ci : Term), none, n, false)
+        | _ =>
+          let path := if leading && j == 0 then leadingPath.get! else (c ci : Term)
+          pure (path, ks[j]?, slots[j]!, true)
+      if !(leading && j == 0 && line.isSegment) then ci := ci + 1
+      let f := mkIdent (Name.mkSimple s!"f{i}")
+      let hf0 := mkIdent (Name.mkSimple s!"hf0_{i}")
+      let hs := mkIdent (Name.mkSimple s!"hs{i}")
+      let he := mkIdent (Name.mkSimple s!"he{i}")
+      if line matches .anyAction then
+        -- One step, `sys.next th cur next`.
+        let h := mkIdent (Name.mkSimple s!"h{t}")
+        let (disj, binders) ← processTransition ctx cur next t .anyAction
+        let idents := (← slotBinderNames mod t).map mkIdent
+        unless idents.size == binders.all.size do
+          throwError "bug: {idents.size} names for the {binders.all.size} binders of slot {t}"
+        let pats ← (idents.push h).mapM fun x => `(Lean.Parser.Tactic.rcasesPatLo| $x:ident)
+        let exBinders := binders.all.map (·.2)
+        tacs := tacs.push (← `(tactic| obtain ⟨$[$pats],*⟩ :
+          ∃ $[$exBinders]*, $disj := by $(← seqOf (← slotWitnessTactic mod path none))))
+        for x in idents do vals := vals.insert x.getId x
+        conj := conj.push h
+        t := t + 1
+        u := u + 1
+        vals := vals.insert (Name.mkSimple s!"st{u}") next
+      else
+        tacs := tacs.push (← `(tactic| obtain ⟨$f:ident, $hf0:ident, $hs:ident, $he:ident⟩ :=
+          $(mkIdent ``RelationalTransitionSystem.stepsIn_padded) _ _ $path))
+        if S == 0 then
+          let e := mkIdent (Name.mkSimple s!"e{i}")
+          tacs := tacs.push (← `(tactic| have $e : $next = $cur := ($he 0 (by omega)).symm.trans $hf0))
+          tacs := tacs.push (← `(tactic| subst $(stIdent i):ident))
+        else
+          for p in [:S] do
+            let a ← if p == 0 then pure cur else `($f $(quote p))
+            let b ← if p + 1 == S then pure next else `($f $(quote (p + 1)))
+            let ha ← if p == 0 then `(($hf0).symm) else `(rfl)
+            let hb ← if p + 1 == S then `(($he $(quote S) (by omega)).symm) else `(rfl)
+            let hslot := mkIdent (Name.mkSimple s!"hslot{t}")
+            tacs := tacs.push (← `(tactic| have $hslot :=
+              $(mkIdent `Veil.TraceReachability.padded_slot) $hs $he $(quote p) (a := $a) (b := $b) $ha $hb))
+            let h := mkIdent (Name.mkSimple s!"h{t}")
+            let hu := mkIdent (Name.mkSimple s!"hu{t}")
+            let line' := if stutter then TraceSpecLine.anyActionOrStutter j else .anyAction
+            let (disj, binders) ← processTransition ctx a b t line'
+            let idents := (← slotBinderNames mod t).map mkIdent
+            -- The stutter flag, the last binder of a slot of a segment, is given its value below.
+            let exBinders := (if stutter then binders.all.pop else binders.all).map (·.2)
+            unless idents.size == exBinders.size do
+              throwError "bug: {idents.size} names for the {exBinders.size} binders of slot {t}"
+            let pats ← (idents.push h).mapM fun x => `(Lean.Parser.Tactic.rcasesPatLo| $x:ident)
+            if stutter then
+              let some k := k | throwError "bug: a segment without its number of steps"
+              let st := mkIdent (Name.mkSimple s!"_tr{t}_stutter")
+              let stVal ← `(decide ($k ≤ $(quote p)))
+              let step ← `(($hslot).1 $hu)
+              tacs := tacs.push (← `(tactic| obtain ⟨$[$pats],*⟩ :
+                ∃ $[$exBinders]*, let $st : Bool := $stVal; $disj :=
+                  by $(← seqOf (← slotWitnessTactic mod step (some (hslot, hu, stVal))))))
+              vals := vals.insert st.getId stVal
+              conj := conj.push h
+              if p > 0 then conj := conj.push (← `($(mkIdent `Veil.TraceReachability.stutter_succ)))
+            else
+              let step ← `(($hslot).1 (by decide))
+              tacs := tacs.push (← `(tactic| obtain ⟨$[$pats],*⟩ :
+                ∃ $[$exBinders]*, $disj := by $(← seqOf (← slotWitnessTactic mod step none))))
+              conj := conj.push h
+            for x in idents do vals := vals.insert x.getId x
+            t := t + 1
+            u := u + 1
+            vals := vals.insert (Name.mkSimple s!"st{u}") b
+          if let some k := k then boundTerms := boundTerms.push (k, S)
+        -- A segment with no slot leaves `cur`: `st{i}` was substituted by it.
+        if S != 0 then cur := next
+      if line.isSegment then j := j + 1
+    | .anyActionOrStutter _ => throwError "bug: an unrolled line in a trace spec: {line}"
+  if let some m := bound? then
+    let some (k₀, S₀) := boundTerms[0]? | throwError "bug: a bound on the steps without segments"
+    let sum ← boundTerms[1:].toArray.foldlM (init := ← `($(mkIdent `Veil.TraceReachability.slotSteps) $k₀ $(quote S₀)))
+      fun acc (k, S) => `($acc + $(mkIdent `Veil.TraceReachability.slotSteps) $k $(quote S))
+    let rws ← boundTerms.mapM fun (k, S) =>
+      `(Lean.Parser.Tactic.rwRule| $(mkIdent `Veil.TraceReachability.slotSteps_eq):ident (k := $k) (S := $(quote S)) (by omega))
+    conj := conj.push (← `(by show $sum ≤ $(quote m); rw [$rws,*]; omega))
+  -- The arguments of the unrolled theorem, by the names of its binders.
+  let mut args : Array Term := #[]
+  for n in forallBinderNames unrolled do
+    if let some v := vals[n]? then args := args.push v
+    else if introNames.contains n || n == actionTagTypeName || n == actionTagEnumInstName then
+      args := args.push (mkIdent n)
+    else throwError "bug: no value for the binder {n} of the unrolled trace query"
+  let hU := mkIdent `hU
+  let mut script : Array (TSyntax `tactic) := #[]
+  let introIdents := introNames.map mkIdent
+  script := script.push (← `(tactic| intro $[$introIdents]* $hc:ident))
+  script := script.push (← obtainTuple ((Array.range ci).map c) hc)
+  script := script ++ (← sortLets mod ct?)
+  if !mod.actions.isEmpty then
+    let tagType := mkIdent (mod.name ++ Name.toEnumConcreteTypeName actionTagTypeName)
+    script := script.push (← `(tactic| let $actionTagType : Type := $tagType))
+    script := script.push (← `(tactic|
+      let $(mkIdent actionTagEnumInstName) : $(Ident.toEnumClass actionTagType) $actionTagType := inferInstance))
+  script := script.push (← `(tactic| have $hU := $(← Term.exprToSyntax proof)))
+  script := script ++ tacs
+  script := script.push (← `(tactic| exact @$hU $args* $(← anonymousTuple conj)))
+  let mv ← mkFreshExprMVar clean
+  -- Without recovery: a step that fails must fail the proof, not be admitted with `sorry`.
+  let goals ← Term.withoutErrToSorry <| Tactic.run mv.mvarId! <| Tactic.withoutRecover do
+    for tac in script do Tactic.evalTactic tac
+  unless goals.isEmpty do throwError "bug: the proof of a reachability statement left goals"
+  instantiateMVars mv
+
+/-- Prove `clean`, the reachability statement `∃ …, chain` of `spec` with segment `j` taking
+`counts[j]` steps, from `proof` of `unrolled`, the same trace unrolled without stutters. -/
+def proveReachExists (mod : Module) (spec : TraceSpec) (counts : Array Nat) (clean unrolled proof : Expr) :
+    TermElabM Expr := do
+  let numActions := mod.actions.size
+  let d (i : Nat) : Ident := mkIdent (Name.mkSimple s!"d{i}")
+  -- A step of the unrolled trace by any action, as `sys.next th a b`.
+  let nextOf (h : Ident) : TermElabM Term := do
+    if numActions == 1 then return ← `(⟨_, ($h).2⟩)
+    let x := mkIdent `x
+    let alts ← (Array.range numActions).mapM fun _ => `(rcasesPat| $x:ident)
+    let med ← `(Lean.Parser.Tactic.rcasesPatMed| $[$alts]|*)
+    let lo ← `(Lean.Parser.Tactic.rcasesPatLo| $med:rcasesPatMed)
+    `(by rcases $h:ident with $lo <;> exact ⟨_, ($x).2⟩)
+  let path (hs : Array Term) : TermElabM Term := do
+    let refl ← `($(mkIdent ``RelationalTransitionSystem.stepsIn.refl) _)
+    hs.foldrM (init := refl) fun h acc => `($(mkIdent ``RelationalTransitionSystem.stepsIn.step) _ _ _ _ $h $acc)
+  let leading := spec.head?.any (·.isSegment)
+  let mut di := 1
+  let mut u := 0
+  let mut conj : Array Term := #[]
+  let mut states : Array Term := #[]
+  if !leading then
+    conj := conj.push (d 0)
+    states := states.push (stIdent 0)
+  let mut j := 0
+  for line in spec do
+    match line with
+    | .assertion _ =>
+      conj := conj.push (d di)
+      di := di + 1
+    | .action a =>
+      let some act := mod.actions.find? (·.name == a) | throwError "bug: unknown action {a}"
+      let (_, params) ← mod.declarationAllParams act.name act.declarationKind
+      let holes ← params.mapM fun _ => `(_)
+      conj := conj.push (← anonymousTuple (holes.push (← `(($(d di)).2))))
+      di := di + 1
+      u := u + 1
+      states := states.push (stIdent u)
+    | .anyAction =>
+      conj := conj.push (← nextOf (d di))
+      di := di + 1
+      u := u + 1
+      states := states.push (stIdent u)
+    | .anyNActions _ | .anyActions | .anyNOrFewerActions _ =>
+      let n := match line with | .anyNActions n => n | _ => counts[j]!
+      let nexts ← (Array.range n).mapM fun q => nextOf (d (di + q))
+      di := di + n
+      u := u + n
+      states := states.push (stIdent u)
+      if leading && j == 0 && line.isSegment then
+        conj := conj.push (← `(($(mkIdent ``RelationalTransitionSystem.reachableIn_iff_stepsIn) _ _ _ _).2
+          ⟨$(stIdent 0), ($(d 0)).1, ($(d 0)).2, $(← path nexts)⟩))
+      else
+        conj := conj.push (← path nexts)
+      if line.isSegment then j := j + 1
+    | .anyActionOrStutter _ => throwError "bug: an unrolled line in a trace spec: {line}"
+  let unrolledNames := existsBinderNames unrolled
+  let pats ← (unrolledNames.map mkIdent ++ (Array.range di).map d).mapM fun x => `(Lean.Parser.Tactic.rcasesPatLo| $x:ident)
+  let cleanNames := existsBinderNames clean
+  let mut witnesses : Array Term := #[]
+  let mut si := 0
+  for n in cleanNames do
+    if isStateName n && si < states.size then
+      witnesses := witnesses.push states[si]!
+      si := si + 1
+    else witnesses := witnesses.push (mkIdent n)
+  unless si == states.size do throwError "bug: the existence statement binds {si} of {states.size} states"
+  let hU := mkIdent `hU
+  let tuple := witnesses ++ conj
+  let script : Array (TSyntax `tactic) := #[
+    ← `(tactic| have $hU := $(← Term.exprToSyntax proof)),
+    ← `(tactic| obtain ⟨$[$pats],*⟩ := $hU),
+    ← `(tactic| exact ⟨$[$tuple],*⟩)]
+  let mv ← mkFreshExprMVar clean
+  -- Without recovery: a step that fails must fail the proof, not be admitted with `sorry`.
+  let goals ← Term.withoutErrToSorry <| Tactic.run mv.mvarId! <| Tactic.withoutRecover do
+    for tac in script do Tactic.evalTactic tac
+  unless goals.isEmpty do throwError "bug: the proof of a reachability statement left goals"
+  instantiateMVars mv
+
 /-- The slots of each segment that the trace `tr` takes a step in (the others stutter), for `spec`
 unrolled to `slots`. -/
 def segmentSteps (tr : VeilTrace) (spec : TraceSpec) (slots : Array Nat) :
@@ -613,7 +1111,7 @@ structure TraceSearchResult where
 
 /-- Ask whether a trace exists with at most `m` steps in its segments, segment `j` taking at most
 `caps[j]`. Segment `j` is unrolled to `min caps[j] m` slots that are each a step or a stutter, so one
-query covers every length (`RelationalTransitionSystem.exists_paddedRun_iff`); when those slots
+query covers every length (`RelationalTransitionSystem.stepsIn_padded`); when those slots
 could take more than `m` steps, the statement also bounds their steps by `m`. Returns the statement
 asked, `∀ …, ¬ conj` (for the theory `ct?`, if given), and the slots of each segment. -/
 def askTraceBound (mod : Module) (spec : TraceSpec) (caps : Array Nat) (m : Nat)
@@ -792,6 +1290,7 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec)
   let mod ← getCurrentModule
   let ct? := for?.map (·.concrete)
   let caps := segmentCaps spec (veil.trace.maxSteps.get (← getOptions))
+  let segments := spec.any (·.isSegment)
   let (result, existence?, recheck, (traceJson, traceText)) ← Command.runTermElabM fun _ => do
     let mut result ← searchTrace mod spec caps minimal ct?
     -- The search asks SMT, which gives the traces. The theorem follows `veil.solver`.
@@ -799,6 +1298,14 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec)
       let proof ← reproveWithSolver stmt proof m!"no trace has fewer than {result.length} \
         {if result.length == 1 then "step" else "steps"} in {segmentsDesc spec}"
       result := { result with minimality := some (stmt, proof) }
+      -- The theorem is stated over reachability (the query that proved it is at one step fewer).
+      if name.isSome && segments then
+        let m := result.length - 1
+        let slots := caps.map (min · m)
+        let bound? := if slots.foldl (· + ·) 0 > m then some m else none
+        let clean ← mkReachStatementExpr mod spec (.below result.length caps) false ct?
+        let proof ← proveReachForall mod spec slots bound? ct? clean stmt proof
+        result := { result with minimality := some (clean, proof) }
     -- The existence theorem: the trace found, without its stutters, replayed. The kernel checks
     -- the replay, so the theorem does not depend on the solver.
     let existence? ← name.mapM fun _ => do
@@ -808,7 +1315,11 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec)
       let mv ← mkFreshExprMVar stmt
       let goals ← Tactic.run mv.mvarId! (replayTrace mod tr mv.mvarId!)
       unless goals.isEmpty do throwError "bug: replaying the trace left goals"
-      return (stmt, ← instantiateMVars mv)
+      let proof ← instantiateMVars mv
+      unless segments do return (stmt, proof)
+      -- The theorem is stated over reachability, and proved from the replayed trace.
+      let clean ← mkReachStatementExpr mod spec (.exactly counts) true ct?
+      return (clean, ← proveReachExists mod spec counts clean stmt proof)
     let recheck ← recheckCommand name spec result.found result.steps (for?.map (·.text))
     return (result, existence?, recheck, ← traceDisplay result.found true)
   if let (some n, some (stmt, proof)) := (name, existence?) then
@@ -850,7 +1361,10 @@ def elabTraceRefute (name : Option Name) (spec : TraceSpec) (for? : Option Trace
     | .unsat proof =>
       trace[veil.trace.search] "at most {limit} steps: no trace"
       let proof ← reproveWithSolver stmt proof m!"no trace{bounds} exists"
-      return Sum.inl (stmt, proof)
+      unless segments do return Sum.inl (stmt, proof)
+      -- The theorem is stated over reachability: every segment within its cap.
+      let clean ← mkReachStatementExpr mod spec (.within caps) false ct?
+      return Sum.inl (clean, ← proveReachForall mod spec slots none ct? clean stmt proof)
     | .sat tr =>
       let steps ← segmentSteps tr spec slots
       trace[veil.trace.search] "at most {limit} steps: a trace with {totalSteps steps}"

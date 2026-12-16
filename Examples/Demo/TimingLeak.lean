@@ -14,11 +14,12 @@ Veil finds and proves these lengths with `sat trace … minimal` and
 `any actions`:
 
 - `sat trace [t] minimal { … any actions … }` finds the length `n` of the
-  shortest trace and adds two theorems: `t` (a trace of `n` steps exists,
-  checked by replaying it in the kernel) and `t_minimal` (no trace has fewer
-  steps).
-- `unsat trace [t] { … any actions … }` proves that no trace of any length up to
-  `veil.trace.maxSteps` reaches the assertions.
+  shortest trace and adds two theorems, stated over the module's step-counted
+  reachability `reachableIn`: `t` (a state reachable in `n` steps satisfies
+  the assertions, checked by replaying the trace in the kernel) and
+  `t_minimal` (no state reachable in fewer steps does).
+- `unsat trace [t] { … any actions … }` proves that no state reachable in up to
+  `veil.trace.maxSteps` steps satisfies the assertions.
 
 A trace query is taken over every instantiation of the module: every number of
 cores, every choice of `reader`, `owner` and `victim`. To measure the latency
