@@ -161,7 +161,7 @@ unsat trace {
 -- A fixed-length `unsat trace` that fails reports a counterexample, not a safety
 -- violation: the claim refuted here is not a safety property.
 /--
-error: Counterexample found
+error: Counterexample.
   State 0 (via init):
     stage = 0
     flag = false

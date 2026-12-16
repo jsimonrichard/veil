@@ -1174,6 +1174,11 @@ def shrinkTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (st : Trace
   return { length, found := st.found, steps := st.steps, minimality,
            queries := st.queries, unsatAnswers := st.unsatAnswers }
 
+/-- The error of a failed query for at most `k` steps: the steps are left out for a trace without
+segments, whose length is fixed. -/
+def queryFailed (spec : TraceSpec) (k : Nat) (reason : MessageData) : MessageData :=
+  if spec.any (·.isSegment) then m!"the query for at most {k} steps failed: {reason}" else reason
+
 /-- Search for a trace within the caps of its segments, and, when `minimal`, shrink it to the
 shortest (`shrinkTrace`). The bound on the steps starts at `veil.trace.initialSteps` and doubles
 until a trace is found or the bound reaches the sum of the caps; an unsatisfiable answer on the way
@@ -1208,7 +1213,7 @@ def searchTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (minimal : 
           s!" with {boundsDesc spec (veil.trace.maxSteps.get opts)}" else ""
         throwError "no trace{bounds} exists{raise}"
       k := min (max (2 * k) 1) limit
-    | .failed reason => throwError "the query for at most {k} steps failed: {reason}"
+    | .failed reason => throwError (queryFailed spec k reason)
   let some (tr, steps) := found | unreachable!
   let st : TraceSearchState := { found := tr, steps, lo, lowerBound, queries, unsatAnswers }
   let result ← if minimal then shrinkTrace mod spec caps st ct? else
@@ -1276,6 +1281,16 @@ private def stepsInSegments (spec : TraceSpec) (n : Nat) : String :=
     s!" with {n} {if n == 1 then "step" else "steps"} in {segmentsDesc spec}"
   else ""
 
+/-- " Solver queries: …", for a trace with segments, whose search may ask several; nothing for one
+without, which asks once. -/
+private def queriesMsg (segments : Bool) (result : TraceSearchResult) : String :=
+  if segments then s!" Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}." else ""
+
+/-- "Re-check with" and the trace's steps as a `sat trace`, for a trace with segments; nothing for
+one without, whose steps the command already spells out. -/
+private def recheckMsg (segments : Bool) (recheck : String) : String :=
+  if segments then s!"\nRe-check with:\n{recheck}" else ""
+
 /-- " for th", for a trace stated for a theory. -/
 private def forDesc (for? : Option TraceFor) : String :=
   match for? with | some f => s!" for {f.text}" | none => ""
@@ -1337,8 +1352,7 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec)
     | _, none => minimalityMsg := ", the least possible"
   showTraceWidget stx traceJson
   logInfoAt stx m!"Found a trace{stepsInSegments spec result.length}{forDesc for?}{minimalityMsg}\
-    . Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
-    {traceText}\nRe-check with:\n{recheck}"
+    .{queriesMsg segments result}\n{traceText}{recheckMsg segments recheck}"
 
 /-- Elaborate `unsat trace [name] (for th)? { … }` with segments, or with `for`: one query unrolls each
 segment to its cap in slots, each a step or a stutter, so it covers every length within the caps.
@@ -1376,7 +1390,7 @@ def elabTraceRefute (name : Option Name) (spec : TraceSpec) (for? : Option Trace
       trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
       return Sum.inr (result, ← recheckCommand none spec result.found result.steps
         (for?.map (·.text)), ← traceDisplay result.found false)
-    | .failed reason => throwError "the query for at most {limit} steps failed: {reason}"
+    | .failed reason => throwError (queryFailed spec limit reason)
   match outcome with
   | .inl (stmt, proof) =>
     let mut declMsg := ""
@@ -1389,9 +1403,16 @@ def elabTraceRefute (name : Option Name) (spec : TraceSpec) (for? : Option Trace
     showTraceWidget stx traceJson
     let logViolation := if veil.violationIsError.get (← getOptions) then logErrorAt stx else logInfoAt stx
     let shortestMsg := if shortest then ", the shortest" else ""
-    logViolation m!"Counterexample{stepsInSegments spec result.length}{forDesc for?}{shortestMsg}. \
-      Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
-      {traceText}\nRe-check with:\n{recheck}"
+    logViolation m!"Counterexample{stepsInSegments spec result.length}{forDesc for?}{shortestMsg}.\
+      {queriesMsg segments result}\n{traceText}{recheckMsg segments recheck}"
+
+/-- Run `act` in a task of its own, whose messages and widgets are reported at `stx` when it is done.
+The command returns at once, so the next commands are elaborated while `act` runs. -/
+private def runInBackground (stx : Syntax) (act : CommandElabM Unit) : CommandElabM Unit := do
+  let cancelTk ← IO.CancelToken.new
+  let wrapped ← Command.wrapAsyncAsSnapshot (fun () => act) cancelTk
+  let task ← (wrapped ()).asTask (prio := .dedicated)
+  Command.logSnapshotTask { stx? := some stx, cancelTk? := cancelTk, task }
 
 /-- Elaborate the trace command at the current ref. Its widget shows the result while the solver
 runs, through `withStreamingInfo`, so the elaborator that calls this is `@[incremental]`. -/
@@ -1410,63 +1431,33 @@ def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `id
   if minimal && !isExpectedSat then
     throwError "`minimal` applies to `sat trace`; a failing `unsat trace` reports the shortest \
       counterexample unless `veil.trace.findShortestCounterexample` is false"
-  -- `for th`: the trace is stated for that theory. Such a trace, like one with segments, asks the
-  -- solver itself and proves its own theorems.
+  -- `for th`: the trace is stated for that theory.
   let for? ← forTheory.mapM fun t => do
     let concrete ← Command.runTermElabM fun _ => elabConcreteTheory mod t
     return { concrete, text := (← liftCoreM <| PrettyPrinter.ppTerm t).pretty : TraceFor }
-  if parsedSpec.any (·.isSegment) || for?.isSome then
-    if pf.isSome then
-      throwError "a trace with `any actions`, `any n or fewer actions` or `for` proves its own \
-        theorems; remove the proof"
-    if minimal && !parsedSpec.any (·.isSegment) then
-      throwError "`minimal` needs an `any actions` or `any n or fewer actions` line"
-    if isExpectedSat then
-      return ← elabTraceSearch (name.map (·.getId)) minimal parsedSpec for?
-    else
-      return ← elabTraceRefute (name.map (·.getId)) parsedSpec for?
-  if minimal then throwError "`minimal` needs an `any actions` or `any n or fewer actions` line"
-
-  -- Build the trace specification
-  let (assertion, numTransitions, vcName) ← Command.runTermElabM fun _ => do
-    let vcName ← match name with | some n => pure n.getId | none => mkFreshUserName `trace
-    -- A proof given by the user proves the query's claim: for `sat`, that the trace exists.
-    -- Without a proof, the statement is the one the solver refutes, `∀ …, ¬ conj`, for both
-    -- kinds of query: `sat` expects a model and `unsat` expects none.
-    let (assertion, numTransitions) ← mkTraceStatement mod (parsedSpec.flatMap expandTraceLine)
-      (existential := isExpectedSat && pf.isSome)
-    return (assertion, numTransitions, vcName)
-
-  match pf with
-  | some proofTerm =>
-    -- Generate a theorem for manual debugging
-    let thmName := mkIdent vcName
-    -- Not in parallel: proofs that ask the solver for a model (`veil_trace_witness`) need the main
-    -- thread (see `Veil/Core/Tools/ModelChecker/Symbolic/TraceWitness.lean`).
-    elabCommand (← `(set_option Elab.async false in theorem $thmName : $assertion := $proofTerm))
-  | none =>
-    -- Use VCManager with automatic discharger
-    let vcStatement ← mkTraceVCStatement mod vcName assertion
-    let metadata := mkTraceVCMetadata isExpectedSat numTransitions (some vcName) (some assertion)
-    -- Filter for matching trace VCs
-    let vcFilter := (· == metadata)
-    -- Check if a VC with this name already exists (avoid duplicate work)
-    let _ ← Verifier.withVCManager fun ref => do
-      let mgr ← ref.get
-      if let some existingId := mgr.findVCByFilter vcFilter then
-        return existingId
-      -- Add VC and discharger atomically
-      let (mgr', vcId) := mgr.addVC ⟨vcStatement, metadata⟩ {} #[]
-      let mgr'' ← mgr'.mkAddDischarger vcId (TraceDischarger.fromAssertion numTransitions isExpectedSat)
-      ref.set mgr''
-      return vcId
-
-    -- Start async verification with logging callback
-    let managerId ← Verifier.runFilteredAsyncWithManagerId vcFilter (logTraceResults stx isExpectedSat vcName vcFilter)
-
-    -- Display streaming widget (shows progress then trace widget)
-    displayTraceStreamingResults stx managerId isExpectedSat vcName vcFilter
-
+  let segments := parsedSpec.any (·.isSegment)
+  if minimal && !segments then
+    throwError "`minimal` needs an `any actions` or `any n or fewer actions` line"
+  if (segments || for?.isSome) && pf.isSome then
+    throwError "a trace with `any actions`, `any n or fewer actions` or `for` proves its own \
+      theorems; remove the proof"
+  -- Without a proof, Veil asks the solver itself, and proves the theorems of a named trace.
+  let some proofTerm := pf | do
+    let run : CommandElabM Unit :=
+      if isExpectedSat then elabTraceSearch (name.map (·.getId)) minimal parsedSpec for?
+      else elabTraceRefute (name.map (·.getId)) parsedSpec for?
+    -- A named trace adds theorems that the next commands may use, so it is elaborated here. An
+    -- unnamed one only reports, so it is solved in the background while the next commands go on.
+    if name.isSome then run else runInBackground stx run
+  -- A fixed trace with a proof: the proof proves the query's claim, for `sat` that the trace exists.
+  let (assertion, thmName) ← Command.runTermElabM fun _ => do
+    let thmName ← match name with | some n => pure n | none => mkIdent <$> mkFreshUserName `trace
+    let (assertion, _) ← mkTraceStatement mod (parsedSpec.flatMap expandTraceLine)
+      (existential := isExpectedSat)
+    return (assertion, thmName)
+  -- Not in parallel: proofs that ask the solver for a model (`veil_trace_witness`) need the main
+  -- thread (see `Veil/Core/Tools/ModelChecker/Symbolic/TraceWitness.lean`).
+  elabCommand (← `(set_option Elab.async false in theorem $thmName : $assertion := $proofTerm))
 
 @[incremental] elab_rules : command
   | `(command| $r:expected_smt_result trace $[[ $name ]]? $[$m:traceMinimal]? $[$f:traceFor]?

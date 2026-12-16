@@ -109,7 +109,7 @@ set_option veil.printCounterexamples false
 /--
 warning: This assertion can fail even if the module's invariants hold when `fail` starts.
 ---
-info: ✅ Satisfying trace found
+info: Found a trace.
   State 0 (via init):
     active = false
 -/

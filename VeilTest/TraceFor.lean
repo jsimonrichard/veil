@@ -193,7 +193,7 @@ unsat trace for fastTh {
 /-! A trace with fixed steps can be stated for a theory too. -/
 
 /--
-info: Found a trace for fastTh. Solver queries: 1, unsatisfiable: 0.
+info: Found a trace for fastTh.
   Instantiation:
     node = Fin 2
   Theory:
@@ -205,11 +205,6 @@ info: Found a trace for fastTh. Solver queries: 1, unsatisfiable: 0.
   State 1 (via visit(n=1)):
     visited = {1}
     ready = true
-Re-check with:
-sat trace [fast_visit] for fastTh {
-  visit
-  assert (visited target)
-}
 -/
 #guard_msgs in
 sat trace [fast_visit] for fastTh {

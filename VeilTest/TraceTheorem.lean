@@ -3,8 +3,8 @@ module
 public import Veil
 
 /-!
-Named trace commands with a proof (`sat trace [n] { … } by tac` and
-`unsat trace [n] { … } by tac`) add a theorem `n`. These tests record the
+Named trace commands (`sat trace [n] { … }` and `unsat trace [n] { … }`, with
+or without a proof `by tac`) add a theorem `n`. These tests record the
 statements of those theorems and the axioms their proofs use.
 -/
 
@@ -97,11 +97,62 @@ info: TraceTheorem.flag_in_1 :
 #guard_msgs in
 #print axioms flag_in_1
 
--- A `sat trace` with no proof is still checked by the solver.
+/-! ## Named traces without a proof
+
+Veil proves the theorem itself: `sat` by replaying the solver's trace, `unsat` with `veil.solver`. -/
+
 #guard_msgs(drop warning, drop info) in
 sat trace [flag_in_1_auto] {
   set_flag
   assert flag
 }
+
+/--
+info: TraceTheorem.flag_in_1_auto :
+  ∃ ActionTag __veil_tag _tr1_tag th st0 st1,
+    (relationalTransitionSystem.assumptions th ∧ relationalTransitionSystem.init th st0) ∧
+      (_tr1_tag = ActionTag_EnumClass.set_flag ∧ relationalTransitionSystem.tr th st0 (veil_term% Label.set_flag) st1) ∧
+        (fun th st =>
+            Theory.casesOn (readFrom th)
+              (State.casesOn (getFrom st) fun flag_conc =>
+                let flag := FieldRepresentation.get flag_conc;
+                let χ := FieldAbstractType;
+                flag = true))
+          th st1
+-/
+#guard_msgs in
+#check flag_in_1_auto
+
+/--
+info: 'TraceTheorem.flag_in_1_auto' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms flag_in_1_auto
+
+#guard_msgs(drop warning, drop info) in
+unsat trace [no_flag_in_0_auto] {
+  assert flag
+}
+
+/--
+info: TraceTheorem.no_flag_in_0_auto (ActionTag : Type) (__veil_tag : ActionTag_EnumClass ActionTag) (th : Theory)
+  (st0 : State FieldAbstractType) :
+  ¬((relationalTransitionSystem.assumptions th ∧ relationalTransitionSystem.init th st0) ∧
+      (fun th st =>
+          Theory.casesOn (readFrom th)
+            (State.casesOn (getFrom st) fun flag_conc =>
+              let flag := FieldRepresentation.get flag_conc;
+              let χ := FieldAbstractType;
+              flag = true))
+        th st0)
+-/
+#guard_msgs in
+#check no_flag_in_0_auto
+
+/--
+info: 'TraceTheorem.no_flag_in_0_auto' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms no_flag_in_0_auto
 
 end TraceTheorem

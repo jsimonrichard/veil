@@ -28,8 +28,6 @@ action set_flag {
 set_option veil.trace.debug.failDecode true
 
 /--
-error: Verification error
----
 error: the solver found a trace, but it could not be read from the model: injected failure, veil.trace.debug.failDecode
 -/
 #guard_msgs in
@@ -39,8 +37,6 @@ sat trace {
 }
 
 /--
-error: Verification error
----
 error: the solver found a trace, but it could not be read from the model: injected failure, veil.trace.debug.failDecode
 -/
 #guard_msgs in

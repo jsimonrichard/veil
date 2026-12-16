@@ -94,7 +94,7 @@ sat trace {
 }
 
 -- The discarded-writes outcome (some entry still false) is NOT reachable.
-/-- error: No satisfying trace exists -/
+/-- error: no trace exists -/
 #guard_msgs(error, drop info, drop warning) in
 sat trace {
   call_then_partial_update

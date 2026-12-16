@@ -639,25 +639,36 @@ Note that checking time grows exponentially with the trace length.
 
 ##### Trace Theorems
 
-A named trace followed by `by` and a proof adds a theorem of that name instead
-of asking the solver:
+A named trace adds a theorem of that name:
 
-- `unsat trace [n] { … } by veil_bmc` states that no execution of the given
-  shape exists: `∀ …, ¬ (init ∧ steps ∧ assertions)`. `veil_bmc` proves it with
-  the solver `veil.solver` names: SMT by default, trusted or reconstructed
-  according to `veil.smt.trust`; `grind`, which needs no trust; or
-  `grind+smt`, which tries `grind` first.
-- `sat trace [n] { … } by tac` states that such an execution exists:
-  `∃ …, init ∧ steps ∧ assertions`. The proof gives the execution.
-  `veil_trace_witness` asks the solver for one and replays it: the theorem is
-  checked by the kernel and does not depend on the solver, whatever
-  `veil.smt.trust` says.
+- `unsat trace [n] { … }` states that no execution of the given shape exists:
+  `∀ …, ¬ (init ∧ steps ∧ assertions)`. It is proved with the solver
+  `veil.solver` names: SMT by default, trusted or reconstructed according to
+  `veil.smt.trust`; `grind`, which needs no trust; or `grind+smt`, which tries
+  `grind` first.
+- `sat trace [n] { … }` states that such an execution exists:
+  `∃ …, init ∧ steps ∧ assertions`. It is proved by replaying the trace the
+  solver found: the theorem is checked by the kernel and does not depend on the
+  solver, whatever `veil.smt.trust` says.
+
+A named trace is solved before the next command, which may use its theorem. An
+unnamed trace adds no theorem: it is solved in the background while the
+commands after it are elaborated, and reports its result when done.
+
+A trace whose steps are all written out can instead be given its proof with
+`by`. `veil_bmc` and `veil_trace_witness` prove the two kinds of statement the
+way Veil does without a proof:
 
 ```lean
 sat trace [leader_in_3] {
   any 3 actions
   assert (∃ l, leader l)
 } by veil_trace_witness
+
+unsat trace [no_two_leaders_in_3] {
+  any 3 actions
+  assert (∃ n₁ n₂, n₁ ≠ n₂ ∧ leader n₁ ∧ leader n₂)
+} by veil_bmc
 ```
 
 The proof starts on the line of the closing `}`, or further right than the

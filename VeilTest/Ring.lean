@@ -81,6 +81,7 @@ sat trace {
   recv
 }
 
+/-- info: No trace. -/
 #guard_msgs in
 unsat trace {
   any 3 actions
