@@ -477,9 +477,9 @@ def mkTraceStatementExpr (mod : Module) (expandedSpec : TraceSpec) (existential 
 
 /-! ## Reachability statements
 
-The theorems of a trace with segments are stated over `RelationalTransitionSystem.reachableIn` and
+The theorems Veil proves for a trace are stated over `RelationalTransitionSystem.reachableIn` and
 `RelationalTransitionSystem.stepsIn`, line by line of the spec, without the slots, tags and stutters
-of the query the solver is asked:
+of the query the solver is asked (a trace given its proof with `by` keeps the query's statement):
 
 * an initial state: `sys.assumptions th ∧ sys.init th st0`;
 * a segment: `sys.stepsIn th st k st'`, where `k` is the number of steps it takes; a segment that
@@ -1183,9 +1183,9 @@ private def recheckMsg (segments : Bool) (recheck : String) : String :=
 private def forDesc (for? : Option TraceFor) : String :=
   match for? with | some f => s!" for {f.text}" | none => ""
 
-/-- Elaborate `sat trace [name] (minimal)? (for th)? { … }` with segments, or with `for`: search for
-the trace, and add the theorem `name` (the trace exists, with the steps found in each segment,
-proved by replaying the trace found) and, with `minimal`, `name_minimal` (no trace has fewer steps
+/-- Elaborate `sat trace [name] (minimal)? (for th)? { … }` without a proof: search for the trace,
+and add the theorem `name` (the trace exists, with the steps found in each segment, proved by
+replaying the trace found) and, with `minimal`, `name_minimal` (no trace has fewer steps
 in its segments). -/
 def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec)
     (for? : Option TraceFor := none) : CommandElabM Unit := do
@@ -1219,7 +1219,6 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec)
       let goals ← Tactic.run mv.mvarId! (replayTrace mod tr mv.mvarId!)
       unless goals.isEmpty do throwError "bug: replaying the trace left goals"
       let proof ← instantiateMVars mv
-      unless segments do return (stmt, proof)
       -- The theorem is stated over reachability, and proved from the replayed trace.
       let clean ← mkReachStatementExpr mod spec (.exactly counts) true ct?
       return (clean, ← proveReachExists mod spec counts clean stmt proof)
@@ -1242,8 +1241,7 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec)
   logInfoAt stx m!"Found a trace{stepsInSegments spec result.length}{forDesc for?}{minimalityMsg}\
     .{queriesMsg segments result}\n{traceText}{recheckMsg segments recheck}"
 
-/-- Elaborate `unsat trace [name] (for th)? { … }` with segments, or with `for`: one query unrolls each
-segment to its cap in slots, each a step or a stutter, so it covers every length within the caps.
+/-- Elaborate `unsat trace [name] (for th)? { … }` without a proof: one query unrolls each segment to its cap in slots, each a step or a stutter, so it covers every length within the caps.
 Unsatisfiable: add the theorem `name`, that no such trace exists. Satisfiable: report the
 counterexample, shortened to the shortest with `veil.trace.findShortestCounterexample`. -/
 def elabTraceRefute (name : Option Name) (spec : TraceSpec) (for? : Option TraceFor := none) :
@@ -1263,7 +1261,6 @@ def elabTraceRefute (name : Option Name) (spec : TraceSpec) (for? : Option Trace
     | .unsat proof =>
       trace[veil.trace.search] "at most {limit} steps: no trace"
       let proof ← reproveWithSolver stmt proof m!"no trace{bounds} exists"
-      unless segments do return Sum.inl (stmt, proof)
       -- The theorem is stated over reachability: every segment within its cap.
       let clean ← mkReachStatementExpr mod spec (.within caps) false ct?
       return Sum.inl (clean, ← proveReachForall mod spec slots none ct? clean stmt proof)

@@ -642,7 +642,9 @@ Note that checking time grows exponentially with the trace length.
 A named trace adds a theorem of that name:
 
 - `unsat trace [n] { … }` states that no execution of the given shape exists:
-  `∀ …, ¬ (init ∧ steps ∧ assertions)`. It is proved with the solver
+  `∀ …, ¬ (init ∧ steps ∧ assertions)`, with the steps stated over the
+  module's transition system (see the list under "Traces of Unknown Length").
+  It is proved with the solver
   `veil.solver` names: SMT by default, trusted or reconstructed according to
   `veil.smt.trust`; `grind`, which needs no trust; or `grind+smt`, which tries
   `grind` first.
@@ -656,8 +658,10 @@ unnamed trace adds no theorem: it is solved in the background while the
 commands after it are elaborated, and reports its result when done.
 
 A trace whose steps are all written out can instead be given its proof with
-`by`. `veil_bmc` and `veil_trace_witness` prove the two kinds of statement the
-way Veil does without a proof:
+`by`. Its theorem then has the statement of the solver's query: each step has a
+tag for the action it takes (`_tr1_tag = …`) and the arguments of the actions
+as variables (`_tr1_arg0_n`), and an `any action` step is a disjunction over the
+actions. `veil_bmc` and `veil_trace_witness` prove the two kinds of statement:
 
 ```lean
 sat trace [leader_in_3] {
@@ -747,7 +751,8 @@ trace becomes one conjunct:
 The minimality theorem bounds the steps of all `any` lines together
 (`k₁ + k₂ < n`), and each line by its own bound when the total does not imply
 it. The theorem of an `unsat trace` has the hypothesis `kᵢ ≤ capᵢ` for each
-line. A trace without `any … actions` lines keeps the statement of the query.
+line. A trace without `any` lines is stated the same way, with no `k`s; only a
+trace given its proof with `by` keeps the statement of the query.
 
 The minimum is over every instantiation of the module (sort sizes, theory and
 typeclass instances) that the trace's assertions allow. To get the minimum for

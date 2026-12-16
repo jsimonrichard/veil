@@ -109,9 +109,9 @@ sat trace [flag_in_1_auto] {
 
 /--
 info: TraceTheorem.flag_in_1_auto :
-  ∃ ActionTag __veil_tag _tr1_tag th st0 st1,
+  ∃ th st0 st1,
     (relationalTransitionSystem.assumptions th ∧ relationalTransitionSystem.init th st0) ∧
-      (_tr1_tag = ActionTag_EnumClass.set_flag ∧ relationalTransitionSystem.tr th st0 (veil_term% Label.set_flag) st1) ∧
+      relationalTransitionSystem.tr th st0 (veil_term% Label.set_flag) st1 ∧
         (fun th st =>
             Theory.casesOn (readFrom th)
               (State.casesOn (getFrom st) fun flag_conc =>
@@ -135,8 +135,7 @@ unsat trace [no_flag_in_0_auto] {
 }
 
 /--
-info: TraceTheorem.no_flag_in_0_auto (ActionTag : Type) (__veil_tag : ActionTag_EnumClass ActionTag) (th : Theory)
-  (st0 : State FieldAbstractType) :
+info: TraceTheorem.no_flag_in_0_auto (th : Theory) (st0 : State FieldAbstractType) :
   ¬((relationalTransitionSystem.assumptions th ∧ relationalTransitionSystem.init th st0) ∧
       (fun th st =>
           Theory.casesOn (readFrom th)
@@ -154,5 +153,34 @@ info: 'TraceTheorem.no_flag_in_0_auto' depends on axioms: [propext, Classical.ch
 -/
 #guard_msgs in
 #print axioms no_flag_in_0_auto
+
+-- A fixed `any action` step is stated as `next`, without the tags of the query.
+#guard_msgs(drop warning, drop info) in
+sat trace [flag_after_any] {
+  any action
+  assert flag
+}
+
+/--
+info: TraceTheorem.flag_after_any :
+  ∃ th st0 st1,
+    (relationalTransitionSystem.assumptions th ∧ relationalTransitionSystem.init th st0) ∧
+      relationalTransitionSystem.next th st0 st1 ∧
+        (fun th st =>
+            Theory.casesOn (readFrom th)
+              (State.casesOn (getFrom st) fun flag_conc =>
+                let flag := FieldRepresentation.get flag_conc;
+                let χ := FieldAbstractType;
+                flag = true))
+          th st1
+-/
+#guard_msgs in
+#check flag_after_any
+
+/--
+info: 'TraceTheorem.flag_after_any' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms flag_after_any
 
 end TraceTheorem
