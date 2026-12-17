@@ -108,6 +108,13 @@ Invariants hold at external action boundaries. Internal procedures do not acquir
 
 By default, an occurrence's actions become procedures of the composition: the environment does not schedule them, and only the composition's own actions call them, as in `action step { require a.value < 3; a.increment }`. A called action's `require` is then a proof obligation of the caller, so the caller restates the guards it relies on. `isolate a : M … external` keeps the occurrence's actions as external actions of the composition, interleaved with its other actions; the examples below use it. A `transition` action cannot be called as a procedure, so it needs an `external` isolate.
 
+`#gen_projections`, after `#gen_spec`, declares two lenses for each isolate `a : M`. Both are at the abstract field representation, with `M`'s arguments as `a` binds them:
+
+- `a.stateLens` views the composition's state as an `M.State`: it reads and writes only the fields `M` gives `a`;
+- `a.theoryLens` views the composition's theory as an `M.Theory`.
+
+Veil's actions are generic over such lenses (`IsSubStateOf`, `IsSubReaderOf`), so `M`'s own actions can run on the composition through them. Isolates whose module references another module, and modules with `instantiate` parameters, are not supported yet.
+
 A command that generates the composition's actions from its isolates' actions can get each action of an isolate's module, specialized to that occurrence, from `Module.occurrenceActions`. The action keeps its parameter names, and the procedure that runs it in the composition is `callee`.
 
 [TwoCounters](../Examples/Modularity/Counters.lean) instantiates the same module with limits 2 and 3. Each occurrence owns distinct state, even when all its types match another occurrence's types. [SharedSource](../Examples/Modularity/SharedSource.lean) binds two adapters to one source and verifies that both relay histories remain backed by that source.

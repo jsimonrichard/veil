@@ -23,6 +23,7 @@ public meta import Veil.Frontend.DSL.Module.AssertionInfo
 public import Veil.Core.Tools.LivenessMC.Interface
 public meta import Veil.Core.Tools.LivenessMC.Runtime
 public meta import Veil.Frontend.DSL.Module.Util.Isolate
+public meta import Veil.Frontend.DSL.Module.Util.Projections
 
 public meta section
 

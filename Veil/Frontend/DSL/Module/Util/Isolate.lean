@@ -159,6 +159,10 @@ def Module.finishTemplateSpec (mod : Module) (stx : Syntax) : CommandElabM Bool 
 private def instanceIdentifier (occurrence field : Name) (kind : String := "field") : Name :=
   .mkSimple s!"inst_{occurrence.toString.length}_{occurrence}__{kind}__{field}"
 
+/-- The name of `field` of `occurrence` in the composition's state or theory. -/
+def occurrenceFieldName (occurrence field : Name) : Name :=
+  instanceIdentifier occurrence field
+
 /-- Elaborate arguments at the instantiation site and retain canonical syntax
 with explicit constants, types, and instances. A checked round trip pins the
 caller's meaning without introducing extra state-type parameters. Template
