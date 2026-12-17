@@ -62,8 +62,7 @@ run_cmd do
   unless results.vcs.any (fun vc =>
       match vc.metadata with
       | .induction metadata => metadata.action == revoke && metadata.property == property &&
-          vc.status == some .disproven
-      | .trace _ => false) do
+          vc.status == some .disproven) do
     throwError "the destructive provider step was not rejected by the consumer's stability check"
 
 #guard_msgs(drop info, drop warning) in

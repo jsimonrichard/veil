@@ -21,7 +21,7 @@ invariant ¬ flag
 #gen_spec
 
 /--
-info: ✅ Satisfying trace found
+info: Found a trace.
   State 0 (via init):
     flag = false
 -/
@@ -34,7 +34,7 @@ sat trace {
   set_flag
 }
 
-/-- error: No satisfying trace exists -/
+/-- error: no trace exists -/
 #guard_msgs in
 sat trace {
   assert False

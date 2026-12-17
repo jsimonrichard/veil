@@ -293,7 +293,7 @@ def Module.generateDoesNotThrowVCs (mod : Module) : CommandElabM Unit := do
 private def addInvariantDischargers (mgr : VCManager VCMetadata SmtResult) (id : VCId)
     (vc : VCData VCMetadata) (frame : FrameDischarger) (wpTactic trTactic : Term) :
     CommandElabM (VCManager VCMetadata SmtResult) := do
-  let .induction info := vc.metadata | throwError "expected an induction VC"
+  let .induction info := vc.metadata
   match info.style with
   | .wp =>
     let mgr ← if veil.frame.get (← getOptions) then

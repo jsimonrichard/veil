@@ -17,6 +17,13 @@ Standalone demos. `FloodSet/` has a compact version of the FloodSet protocol, a
 commented one, and one with temporal properties (`FloodSetLiveness.lean`).
 `Ring/` has the examples used in the POPL'26 tutorial, demonstrating different
 type encodings of the ring protocol (decidable, finite, natural numbers).
+`TimingLeak.lean` uses `sat trace … minimal { any actions … }` to find the
+shortest trace to each of two observations and prove that no shorter one exists.
+The two lengths differ with a secret, so the time taken to observe them leaks it.
+`TimingFixed.lean` fixes the leak and proves timing non-interference for every
+number of cores, by a lock-step simulation between two runs
+(`RelationalTransitionSystem.reachableIn_simulate`); `TimingNI.lean` has the
+definitions both share.
 
 ### [Ivy/](Ivy/)
 

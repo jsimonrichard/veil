@@ -291,7 +291,6 @@ private def runFilteredInvariantCheck
 
 private def isInductionForAction (actionName : Name) : VCMetadata → Bool
   | .induction m => m.action == actionName
-  | .trace _ => false
 
 private def getCheckableAction? (mod : Module) (actionName : Name) : Option ProcedureSpecification :=
   mod.procedures.find? fun proc =>
@@ -329,7 +328,6 @@ def elabCheckInvariants : CommandElab := fun stx => withStreamingInfo stx do
       runFilteredInvariantCheck stx mod fun
         | .induction m => group.targets.contains m.property ||
             m.property == `doesNotThrow || m.property == `contract || m.property == `frame
-        | .trace _ => false
     else
       runFilteredInvariantCheck stx mod VCMetadata.isInduction
 

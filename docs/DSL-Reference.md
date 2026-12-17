@@ -641,6 +641,192 @@ unsat trace {
 
 Note that checking time grows exponentially with the trace length.
 
+##### Trace Theorems
+
+A named trace adds a theorem of that name:
+
+- `unsat trace [n] { … }` states that no execution of the given shape exists:
+  `∀ …, ¬ (init ∧ steps ∧ assertions)`, with the steps stated over the
+  module's transition system (see the list under "Traces of Unknown Length").
+  It is proved with the solver
+  `veil.solver` names: SMT by default, trusted or reconstructed according to
+  `veil.smt.trust`; `grind`, which needs no trust; or `grind+smt`, which tries
+  `grind` first.
+- `sat trace [n] { … }` states that such an execution exists:
+  `∃ …, init ∧ steps ∧ assertions`. It is proved by replaying the trace the
+  solver found: the theorem is checked by the kernel and does not depend on the
+  solver, whatever `veil.smt.trust` says.
+
+A named trace is solved before the next command, which may use its theorem. An
+unnamed trace adds no theorem: it is solved in the background while the
+commands after it are elaborated, and reports its result when done.
+
+A trace whose steps are all written out can instead be given its proof with
+`by`. Its theorem then has the statement of the solver's query: each step has a
+tag for the action it takes (`_tr1_tag = …`) and the arguments of the actions
+as variables (`_tr1_arg0_n`), and an `any action` step is a disjunction over the
+actions. `veil_bmc` and `veil_trace_witness` prove the two kinds of statement:
+
+```lean
+sat trace [leader_in_3] {
+  any 3 actions
+  assert (∃ l, leader l)
+} by veil_trace_witness
+
+unsat trace [no_two_leaders_in_3] {
+  any 3 actions
+  assert (∃ n₁ n₂, n₁ ≠ n₂ ∧ leader n₁ ∧ leader n₂)
+} by veil_bmc
+```
+
+The proof starts on the line of the closing `}`, or further right than the
+`trace` command on a later line. A command that starts in the trace's column,
+such as `set_option … in`, is the next command, not the trace's proof.
+
+The witness instantiates each sort at the size the solver chose (`Fin k`), and
+builds the module's typeclass instances (such as `instantiate tot : TotalOrder
+node`) from the solver's model, proving their axioms by evaluation.
+`veil_trace_witness` needs the main thread: trace commands elaborate their
+theorems with `Elab.async false`, and a theorem written by hand needs
+`set_option Elab.async false in`.
+
+##### Traces of Unknown Length
+
+`any n or fewer actions` stands for at most `n` steps, as many as the solver
+chooses, and `any actions` for at most `veil.trace.maxSteps` (default 64). A
+trace can have several of these lines, between its assertions and actions.
+Veil reports an error if there is no trace within their bounds:
+
+```lean
+sat trace [leader_elected] minimal {
+  any actions
+  assert (∃ l, leader l)
+}
+
+sat trace [elected_then_quiet] {
+  any 4 or fewer actions
+  assert (∃ l, leader l)
+  any 2 or fewer actions
+  assert (∀ n m, ¬ pending n m)
+}
+```
+
+Each query asks for at most `k` steps in all. It unrolls each of these lines to
+at most `k` slots, each one step or one stutter (a slot that keeps the state),
+so it covers every length up to `k`; when the slots could take more than `k`
+steps together, the query also bounds their number. The bound starts at
+`veil.trace.initialSteps` (default 8; set it to a length you know, e.g. from
+`#model_check`) and doubles until a trace is found.
+
+A named trace adds the theorem `leader_elected`: a trace exists with the length
+found, proved by replaying the trace (`veil_trace_witness`), not by trusting the
+solver. With `minimal`, Veil also shortens the trace until no shorter one
+exists, and adds `leader_elected_minimal`: no trace has fewer steps in its
+`any` lines, counted together. To shorten the trace, it first asks for one step fewer, and if
+there is still a trace, halves the gap between the lengths known to have a
+trace and not to (`set_option veil.trace.shrink "linear"` keeps asking for one
+step fewer instead). That theorem comes from a single unsatisfiable query, trusted or
+reconstructed according to `veil.smt.trust`. The search itself always asks SMT,
+since traces are read from its models; with another `veil.solver` (such as
+`grind+smt`), the theorem is proved again by `veil_bmc` with that solver. Veil reports the length,
+the trace's states and actions, and a `sat trace` with the steps it found. The trace
+widget in the infoview shows the same trace. Both leave out the stutters.
+
+The theorems are stated over the module's step-counted reachability, line by
+line of the trace, and not over the slots of the queries. With `sys` the
+module's `relationalTransitionSystem`, a shortest trace of 3 steps gives
+
+```lean
+leader_elected : ∃ … th st1, sys.reachableIn th 3 st1 ∧ (∃ l, leader l) -- at st1
+leader_elected_minimal :
+  ∀ … th (k : Nat), k < 3 → ∀ st1, ¬ (sys.reachableIn th k st1 ∧ (∃ l, leader l))
+```
+
+where `…` are the module's sorts and typeclass instances. Each line of the
+trace becomes one conjunct:
+
+- an `any` line that starts the trace: `sys.reachableIn th k st`; a later one:
+  `sys.stepsIn th st k st'`, a path of `k` steps between two states;
+- `any action`: `sys.next th st st'`; `any n actions`: `sys.stepsIn th st n st'`;
+- an action `a`: `∃ args, sys.tr th st (Label.a args) st'`;
+- `assert P`: `P` in the current state, and, when no `any` line starts the
+  trace, `sys.assumptions th ∧ sys.init th st0` first.
+
+The minimality theorem bounds the steps of all `any` lines together
+(`k₁ + k₂ < n`), and each line by its own bound when the total does not imply
+it. The theorem of an `unsat trace` has the hypothesis `kᵢ ≤ capᵢ` for each
+line. A trace without `any` lines is stated the same way, with no `k`s; only a
+trace given its proof with `by` keeps the statement of the query.
+
+The minimum is over every instantiation of the module (sort sizes, theory and
+typeclass instances) that the trace's assertions allow. To get the minimum for
+one particular configuration, state the trace `for` it (see below).
+
+In an `unsat trace`, each of these lines means every length within its bound,
+all checked by a single query. Prefer `any n or fewer actions`, which states the
+bound in the trace; `any actions` takes `veil.trace.maxSteps`, whose default,
+64, makes a large query:
+
+```lean
+unsat trace [one_leader_up_to_6] {
+  any 6 or fewer actions
+  assert (∃ n₁ n₂, n₁ ≠ n₂ ∧ leader n₁ ∧ leader n₂)
+}
+```
+
+If no such trace exists, the named trace adds the theorem `one_leader_up_to_6`.
+Otherwise Veil reports the counterexample, shortened to the shortest one. That
+takes a few more queries, only once the claim has failed, and they trust the
+solver, since they prove nothing; `set_option
+veil.trace.findShortestCounterexample false` reports the first counterexample
+instead. (`minimal` is for `sat trace`, where it adds a theorem.)
+
+With `veil.smt.trust false`, the solver's proof of this query is reconstructed
+in Lean and the theorem is checked by the kernel. The kernel checks each step of
+the proof as a theorem of its own (`veil.smt.stepTheorems`, which Veil sets for
+these queries), which keeps memory down, but the proof still grows much faster
+than the query: on the ring above, 6 steps take about half a minute and 3 GB,
+and 7 steps several minutes and 8 GB. For larger bounds, prove the property for
+traces of every length with an invariant (`#check_invariants`).
+
+`set_option trace.veil.trace.search true` shows the queries of the search.
+
+##### Traces for a Concrete Theory
+
+A trace query quantifies over every instantiation and theory. `for th`, after
+the name and `minimal`, states it for one: `th : M.Theory S₁ … Sₖ` fixes the
+module's sorts to `S₁ … Sₖ` and its `immutable` components to `th`'s fields.
+Name the theory with an ordinary definition:
+
+```lean
+def cleanTh  : TimingLeak.Theory (Fin 2) := { reader := 1, owner := 0, victim := false }
+def victimTh : TimingLeak.Theory (Fin 2) := { cleanTh with victim := true }
+
+sat trace [victim_retires] minimal for victimTh {
+  any actions
+  assert (retired reader)
+}
+```
+
+The theorems are then about `victimTh` alone, with no sort or theory quantified:
+
+```lean
+victim_retires : ∃ st1, sys.reachableIn victimTh 4 st1 ∧ retired reader -- at st1
+victim_retires_minimal :
+  ∀ (k : Nat), k < 4 → ∀ st1, ¬ (sys.reachableIn victimTh k st1 ∧ retired reader)
+```
+Without `for`, the minimum is over every theory the assertions allow, which can
+be smaller than the minimum for any one theory.
+
+- The sorts can be `Fin k` or an enumeration (`inductive Node | a | b`, deriving
+  `DecidableEq` and `Inhabited`, and `Veil.Enumeration` to display the states).
+- The module's typeclass instances (`instantiate …`, `DecidableEq`) are found by
+  inference for the given sorts.
+- A trace with `for` asks the solver itself and proves its own theorems, as one
+  with `any actions` does: it takes no proof, and fixed steps work too.
+- A state field whose values are in `Fin k` can make the solver slow to find a
+  trace.
+
 #### Checking Temporal Properties
 
 `#temporal_check` model checks the module's temporal properties on a finite

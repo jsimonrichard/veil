@@ -1,7 +1,9 @@
 import Lake
 open Lake DSL System
 
-require smt from git "https://github.com/verse-lab/lean-smt.git" @ "7b2760192b0371b7d1f435baec3ae34e29151073"
+-- The fork carries verse-lab/lean-smt's veil-no-mathlib plus smaller proofs and the reconstruction of
+-- datatype testers of enumerations, until they are merged there.
+require smt from git "https://github.com/jsimonrichard/lean-smt.git" @ "39d5f38a2a8d234b5f4ea4614bb9a833333df86e"
 require Loom from git "https://github.com/verse-lab/loom.git" @ "9652dc9c5f1bacb6346ccb4ea4eb35e741e87c85"
 require VerifiedHAMT from git "https://github.com/verse-lab/VerifiedHAMT.git" @ "d70e672ab25429ae28c334823d5aa947b740cf5a"
 require Lasso from git "https://github.com/verse-lab/Lasso.git" @ "221eed6f68db435a6336282cb78134ffa5bc0e6b"

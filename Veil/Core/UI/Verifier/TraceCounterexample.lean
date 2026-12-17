@@ -31,6 +31,7 @@ The naming conventions from TraceLang.lean are:
 - Tags: `_tr1_tag`, `_tr2_tag`, etc.
 - Params (specific action): `_tr{trIdx}_arg{argIdx}_{paramName}`
 - Params (any action): `_tr{trIdx}_act_{actionName}_arg{argIdx}_{paramName}`
+- Stutters (a slot of `any actions` that may take no step): `_tr{trIdx}_stutter`
 -/
 
 namespace Veil
@@ -39,12 +40,24 @@ open Lean Elab Meta Smt
 
 /-! ## VeilTrace Structure -/
 
+/-- A concrete theory a trace is stated for (`sat trace … for th { … }`): the module's sorts, and
+the theory as a `Theory.mk` application at those sorts. The solver sees neither as unknown, so a
+model of the trace's query gives neither: they come from here. -/
+structure ConcreteTheory where
+  /-- The module's sort arguments, in the order of `Module.sortParams`. -/
+  sorts : Array Expr
+  /-- `Theory.mk sorts* fieldValues*`. -/
+  value : Expr
+  deriving Inhabited
+
 /-- A structured representation of a trace counterexample from an SMT model.
     This parallels `VeilModel` but for multi-step traces. -/
 structure VeilTrace where
   /-- Context for interpreting expressions -/
   ctx : Smt.ModelContext
 
+  /-- The module's sort arguments, in the order of `Module.sortParams`. -/
+  sortArgs : Array Expr := #[]
   /-- Sort instantiation info: maps sort name to pretty-printed type name. -/
   sortInstInfo : Array (Name × String) := #[]
   /-- Substitution of original sort and value parameters by their concrete model arguments. -/
@@ -237,16 +250,19 @@ def buildLabelFromAction (mod : Module) (moduleArgs : Array Expr)
 /-! ## Main Construction -/
 
 /-- Build a VeilTrace from an SMT Model.
-    `numTransitions` is the number of transitions in the trace (states = numTransitions + 1). -/
+    `numTransitions` is the number of transitions in the trace (states = numTransitions + 1).
+    With `concrete?`, the query was stated for that theory: its sorts and theory are the trace's. -/
 def buildTraceFromModel (model : Model) (mod : Module) (numTransitions : Nat)
-    : MetaM VeilTrace := do
+    (concrete? : Option ConcreteTheory := none) : MetaM VeilTrace := do
   let numStates := numTransitions + 1
 
   -- Parse sorts from model
   let sortMap ← parseSortsFromModel model
 
   -- Resolve sort arguments (including enum concretization when mappings are complete)
-  let (sortArgs, enumAdapts) ← resolveSortArgsAndEnumAdapts model mod sortMap
+  let (sortArgs, enumAdapts) ← match concrete? with
+    | some ct => pure (ct.sorts, #[])
+    | none => resolveSortArgsAndEnumAdapts model mod sortMap
 
   -- Resolve the complete structural parameter list and its dependent substitution.
   let (moduleArgs, sortSubst) ← resolveModuleArgs model mod sortArgs enumAdapts
@@ -266,7 +282,9 @@ def buildTraceFromModel (model : Model) (mod : Module) (numTransitions : Nat)
     pure (sp.name, typeStr.pretty)
 
   -- Build Theory expression and type
-  let theoryExpr ← buildTheoryExpr mod moduleArgs theoryFields enumAdapts
+  let theoryExpr ← match concrete? with
+    | some ct => pure ct.value
+    | none => buildTheoryExpr mod moduleArgs theoryFields enumAdapts
   let theoryType ← mkAppOptM (mod.name ++ `Theory) <| moduleArgs.map (Option.some ·)
 
   -- Build State type
@@ -281,24 +299,71 @@ def buildTraceFromModel (model : Model) (mod : Module) (numTransitions : Nat)
   -- Build Label type
   let labelType ← mkAppM (mod.name ++ `Label) moduleArgs
 
-  -- Build Label expressions for each transition
-  let defaultLabel := mkAppOptM ``default #[some labelType, none]
+  -- Build Label expressions for each transition. Every transition of a trace query states
+  -- `_tr{i}_tag = __veil_tag.<action>` (alone or in a disjunction, also in a stutter slot), so the
+  -- query declares the tag and the model gives it a value: a tag or action that cannot be read
+  -- means the decoding is wrong, and a default label would show a step the solver did not take.
+  -- The action's arguments may be missing legitimately (see *Values missing from a model*).
   let labelExprs ← (Array.range numTransitions).mapM fun i => do
     let trIdx := i + 1  -- Tags are 1-indexed (_tr1_tag, _tr2_tag, ...)
-    let some tagExpr := transitionTags[trIdx]? | defaultLabel
-    let some (actionName, _tagValue) ← resolveActionFromTag model.ctx tagExpr tagToAction | defaultLabel
-    let some labelExpr ← buildLabelFromAction mod moduleArgs actionName trIdx specificParams anyActionParams enumAdapts | defaultLabel
+    let tagName := s!"_tr{trIdx}_tag"
+    let some tagExpr := transitionTags[trIdx]?
+      | throwError "the solver's model gives no value for `{tagName}`"
+    let some (actionName, _tagValue) ← resolveActionFromTag model.ctx tagExpr tagToAction
+      | throwError "the solver's model gives `{tagName}` a value that is the tag of no action"
+    let some labelExpr ← buildLabelFromAction mod moduleArgs actionName trIdx specificParams anyActionParams enumAdapts
+      | throwError "the solver's model gives `{tagName}` the tag of `{actionName}`, which is not \
+          an action of module `{mod.name}`"
     pure labelExpr
 
   return {
     ctx := model.ctx
-    sortInstInfo, sortSubst, enumAdapts
+    sortArgs, sortInstInfo, sortSubst, enumAdapts
     extraSorts
     theoryExpr, theoryType
     stateType, stateExprs
     labelType, labelExprs
     extraVals
   }
+
+/-! ## Stutters -/
+
+/-- The slot number `i` of a stutter flag `_tr{i}_stutter`. -/
+private def stutterSlot? (n : Name) : Option Nat := do
+  let .str .anonymous s := n | none
+  let rest ← s.dropPrefix? "_tr"
+  let idx ← rest.toString.dropSuffix? "_stutter"
+  idx.toString.toNat?
+
+/-- Whether a value the solver gave a `Bool` is `true`. -/
+def boolOfModelValue (v : Expr) : MetaM Bool := do
+  match (← whnfR v).consumeMData with
+  | .const ``Bool.true _ | .const ``True _ => return true
+  | .const ``Bool.false _ | .const ``False _ => return false
+  | _ => throwError "expected a Bool in the solver's model, got {v}"
+
+/-- Whether each slot with a stutter flag stutters (takes no step), by slot number. -/
+def VeilTrace.stutters (vt : VeilTrace) : MetaM (Std.HashMap Nat Bool) := do
+  let mut stutter := {}
+  for (nameExpr, v) in vt.extraVals do
+    let some n ← getExprName vt.ctx nameExpr | continue
+    let some idx := stutterSlot? n | continue
+    stutter := stutter.insert idx (← boolOfModelValue v)
+  return stutter
+
+/-- The trace without its stutters: the steps it takes. A stutter repeats the state before it,
+so dropping its slot, its label and its flag loses nothing. -/
+def VeilTrace.withoutStutters (vt : VeilTrace) : MetaM VeilTrace := do
+  let stutter ← vt.stutters
+  let mut stateExprs := vt.stateExprs.extract 0 1
+  let mut labelExprs := #[]
+  for i in [1:vt.stateExprs.size] do
+    unless stutter[i]?.getD false do
+      stateExprs := stateExprs.push vt.stateExprs[i]!
+      labelExprs := labelExprs.push vt.labelExprs[i - 1]!
+  let extraVals ← vt.extraVals.filterM fun (nameExpr, _) => do
+    return ((← getExprName vt.ctx nameExpr).bind stutterSlot?).isNone
+  return { vt with stateExprs, labelExprs, extraVals }
 
 /-! ## JSON Serialization -/
 
@@ -381,7 +446,8 @@ unsafe def VeilTrace.toJson (vt : VeilTrace)
 
 /-- Convert VeilTrace to a ModelCheckingResult-like JSON format for TraceDisplayViewer.
     - For `sat trace` (isExpectedSat = true): returns `result: "no_violation_found"` with the trace
-    - For `unsat trace` (isExpectedSat = false): returns `result: "found_violation"` with safety_failure -/
+    - For `unsat trace` (isExpectedSat = false): returns `result: "found_violation"` with kind
+      `counterexample`: the trace refutes the claim, which need not be a safety property -/
 unsafe def VeilTrace.toModelCheckingResultJson (vt : VeilTrace) (isExpectedSat : Bool) : MetaM Json := do
   let traceJson ← vt.toJson
 
@@ -401,13 +467,10 @@ unsafe def VeilTrace.toModelCheckingResultJson (vt : VeilTrace) (isExpectedSat :
       ("trace", traceOnly)
     ]
   else
-    -- unsat trace: found a counterexample (violation)
+    -- unsat trace: found a counterexample to the claim
     return Json.mkObj [
       ("result", Json.str "found_violation"),
-      ("violation", Json.mkObj [
-        ("kind", Json.str "safety_failure"),
-        ("violates", Json.arr #[])
-      ]),
+      ("violation", Json.mkObj [("kind", Json.str "counterexample")]),
       ("trace", traceOnly)
     ]
 
