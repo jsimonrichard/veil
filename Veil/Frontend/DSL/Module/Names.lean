@@ -27,6 +27,22 @@ def environmentState : Ident := mkIdent environmentStateName
 def environmentSubStateName : Name := `σ_sub
 def environmentSubState : Ident := mkIdent environmentSubStateName
 
+/-- The name of the member `name` (a `field`, `procedure`, `instance` or
+`invariant`, by `kind`) that the isolate `occurrence` adds to its
+composition. -/
+def isolateMemberName (occurrence name : Name) (kind : String := "field") : Name :=
+  .mkSimple s!"inst_{occurrence.toString.length}_{occurrence}__{kind}__{name}"
+
+/-- The name of the initializer that the isolate `occurrence` adds to its
+composition. -/
+def isolateInitializerName (occurrence : Name) : Name :=
+  .mkSimple s!"inst_{occurrence.toString.length}_{occurrence}__initializer"
+
+/-- The names, in the composition's namespace, of the lenses `#gen_projections`
+declares for the isolate `occurrence`. -/
+def isolateStateLensName (occurrence : Name) : Name := occurrence ++ `stateLens
+def isolateTheoryLensName (occurrence : Name) : Name := occurrence ++ `theoryLens
+
 def stateName : Name := `State
 def stateIdent : Ident := mkIdent stateName
 def theoryName : Name := `Theory

@@ -57,6 +57,8 @@ The [docs/](docs/) directory documents the Veil DSL and its tools:
   temporal properties with `#temporal_check`.
 - [Synthesizer-Guide.md](docs/Synthesizer-Guide.md) — invariant synthesis
   with `#updr`.
+- [Modularity-Guide.md](docs/Modularity-Guide.md) — reusable components,
+  checked contracts, and composed safety proofs.
 
 ## Examples
 
