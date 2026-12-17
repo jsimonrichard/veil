@@ -214,6 +214,43 @@ theorem reachableIn_simulate (sys : RelationalTransitionSystem ρ σ l) {th₁ t
   obtain ⟨t, ht, hR⟩ := sys.stepsIn_simulate R hstep hs hR₀
   exact ⟨t, (sys.reachableIn_iff_stepsIn th₂ n t).2 ⟨t₀, has₂, ht₀, ht⟩, hR⟩
 
+/-! ### Simulation through a product
+
+A product system `prod` runs two copies of `sys`, seen through the projections `π₁` and `π₂`. When
+the product can follow every step of the first copy (`hfollow`) and each product step is a step of
+the second copy (`hsound`), the reachable states of the product relate the two theories step for
+step. Both hypotheses may use the reachability of the product state, so an invariant of the product
+can discharge them. -/
+
+/-- A state reachable in `n` steps under `th₁` is the first projection of a reachable product state
+whose second projection is reachable in `n` steps under `th₂`. -/
+theorem reachableIn_simulate_product (sys : RelationalTransitionSystem ρ σ l)
+    (prod : RelationalTransitionSystem ρP σP lP) (thP : ρP) {th₁ th₂ : ρ} (π₁ π₂ : σP → σ)
+    (hinit₁ : ∀ s₁, sys.assumptions th₁ → sys.init th₁ s₁ →
+      ∃ p, prod.assumptions thP ∧ prod.init thP p ∧ π₁ p = s₁)
+    (hinit₂ : ∀ p, prod.assumptions thP → prod.init thP p →
+      sys.assumptions th₂ ∧ sys.init th₂ (π₂ p))
+    (hfollow : ∀ p s₁', prod.reachable thP p → sys.next th₁ (π₁ p) s₁' →
+      ∃ p', prod.next thP p p' ∧ π₁ p' = s₁')
+    (hsound : ∀ p p', prod.reachable thP p → prod.next thP p p' →
+      sys.next th₂ (π₂ p) (π₂ p'))
+    {n : Nat} {s₁ : σ} (h : sys.reachableIn th₁ n s₁) :
+    ∃ p, prod.reachable thP p ∧ π₁ p = s₁ ∧ sys.reachableIn th₂ n (π₂ p) := by
+  let R := fun s₁ s₂ => ∃ p, prod.reachable thP p ∧ π₁ p = s₁ ∧ π₂ p = s₂
+  have hinit : ∀ s₁, sys.assumptions th₁ → sys.init th₁ s₁ →
+      sys.assumptions th₂ ∧ ∃ s₂, sys.init th₂ s₂ ∧ R s₁ s₂ := by
+    intro s₁ has hi
+    obtain ⟨p, hasP, hiP, rfl⟩ := hinit₁ s₁ has hi
+    obtain ⟨has₂, hi₂⟩ := hinit₂ p hasP hiP
+    exact ⟨has₂, π₂ p, hi₂, p, .init p hasP hiP, rfl, rfl⟩
+  have hstep : ∀ s₁ s₂ s₁', R s₁ s₂ → sys.next th₁ s₁ s₁' →
+      ∃ s₂', sys.next th₂ s₂ s₂' ∧ R s₁' s₂' := by
+    rintro _ _ s₁' ⟨p, hp, rfl, rfl⟩ hn
+    obtain ⟨p', hn', rfl⟩ := hfollow p s₁' hp hn
+    exact ⟨π₂ p', hsound p p' hp hn', p', .step p p' hp hn', rfl, rfl⟩
+  obtain ⟨_, h₂, p, hp, rfl, rfl⟩ := sys.reachableIn_simulate R hinit hstep h
+  exact ⟨p, hp, rfl, h₂⟩
+
 end RelationalTransitionSystem
 
 /-- An enumerable transition system that tracks execution outcomes including

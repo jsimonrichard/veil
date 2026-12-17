@@ -69,3 +69,32 @@ theorem startAt_shift {n s : Nat} (h : startAt.reachableIn 0 n s) :
   · rintro s t s' rfl ⟨inc, hinc⟩
     refine ⟨s' + 5, ⟨inc, ?_⟩, rfl⟩
     cases inc <;> simp_all [startAt] <;> omega
+
+/-! The same simulation through a product: `pair` runs two copies of `startAt` that take the same
+step, from `th.1` and from `th.2`. Each copy is seen through a projection of the pair. -/
+
+def pair : RelationalTransitionSystem (Nat × Nat) (Nat × Nat) Bool where
+  assumptions _ := True
+  init th p := p = th
+  tr _ p inc p' := if inc then p' = (p.1 + 1, p.2 + 1) else p' = p
+
+/-- The copies stay `th.2 - th.1` apart in every reachable state of the product. -/
+theorem pair_apart {p : Nat × Nat} (h : pair.reachable (0, 5) p) : p.2 = p.1 + 5 := by
+  induction h with
+  | init p _ hinit => simp_all [pair]
+  | step p p' _ hn ih =>
+    obtain ⟨inc, htr⟩ := hn
+    cases inc <;> simp_all [pair]
+
+theorem startAt_shift_product {n s : Nat} (h : startAt.reachableIn 0 n s) :
+    ∃ t, startAt.reachableIn 5 n t ∧ t = s + 5 := by
+  obtain ⟨p, hp, rfl, h₂⟩ := startAt.reachableIn_simulate_product pair (0, 5) (th₁ := 0) (th₂ := 5)
+    Prod.fst Prod.snd
+    (fun s _ hs => ⟨(s, 5), trivial, by simp_all [startAt, pair], rfl⟩)
+    (fun p _ hp => ⟨trivial, by simp_all [startAt, pair]⟩)
+    (fun p s' _ ⟨inc, htr⟩ =>
+      ⟨if inc then (p.1 + 1, p.2 + 1) else p, ⟨inc, by cases inc <;> simp [pair]⟩,
+        by cases inc <;> simp_all [startAt]⟩)
+    (fun p p' _ ⟨inc, htr⟩ => ⟨inc, by cases inc <;> simp_all [startAt, pair]⟩)
+    h
+  exact ⟨p.2, h₂, pair_apart hp⟩
