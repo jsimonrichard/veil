@@ -24,8 +24,8 @@ end BoundedCounter
 
 veil module TwoCounters
 
-isolate left : BoundedCounter (limit := 2)
-isolate right : BoundedCounter (limit := 3)
+isolate left : BoundedCounter (limit := 2) external
+isolate right : BoundedCounter (limit := 3) external
 
 safety [bounds] left.value ≤ 2 ∧ right.value ≤ 3
 

@@ -405,6 +405,10 @@ structure ModuleInstance where
   bindings : Array (Name × Term)
   support : Array Name
   userSyntax : Syntax
+  /-- Whether the occurrence's actions stay external actions of the
+  composition (`isolate … external`). Otherwise they are procedures, called
+  only by the composition's actions. -/
+  external : Bool := false
 deriving Inhabited
 
 /-- A proof view selects targets and the pre-state invariants available to

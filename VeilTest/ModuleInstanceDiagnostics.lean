@@ -11,19 +11,19 @@ type item
 
 /-- error: unknown or unfinished Veil module MissingInstanceTemplate; finish its definition with #gen_spec -/
 #guard_msgs in
-isolate missing_template : MissingInstanceTemplate
+isolate missing_template : MissingInstanceTemplate external
 
 /-- error: missing binding for module parameter capacity -/
 #guard_msgs in
-isolate missing_parameter : InstanceSource (item := item)
+isolate missing_parameter : InstanceSource (item := item) external
 
 /-- error: unknown parameter surprise of module InstanceSource -/
 #guard_msgs in
-isolate unknown_parameter : InstanceSource (item := item) (capacity := 2) (surprise := 0)
+isolate unknown_parameter : InstanceSource (item := item) (capacity := 2) (surprise := 0) external
 
 /-- error: duplicate binding for parameter capacity -/
 #guard_msgs in
-isolate duplicate_parameter : InstanceSource (item := item) (capacity := 2) (capacity := 3)
+isolate duplicate_parameter : InstanceSource (item := item) (capacity := 2) (capacity := 3) external
 
 /--
 error: Type mismatch
@@ -34,34 +34,34 @@ but is expected to have type
   Nat
 -/
 #guard_msgs in
-isolate bad_value_type : InstanceSource (item := item) (capacity := true)
+isolate bad_value_type : InstanceSource (item := item) (capacity := true) external
 
-isolate source : InstanceSource (item := item) (capacity := 2)
-isolate other : OtherInstanceSource (item := item) (capacity := 2)
+isolate source : InstanceSource (item := item) (capacity := 2) external
+isolate other : OtherInstanceSource (item := item) (capacity := 2) external
 
 /-- error: duplicate isolate name source -/
 #guard_msgs in
-isolate source : InstanceSource (item := item) (capacity := 2)
+isolate source : InstanceSource (item := item) (capacity := 2) external
 
 /-- error: unknown isolate dependency absent; dependencies must precede their users -/
 #guard_msgs in
-isolate absent_support : InstanceSource (item := item) (capacity := 2) with absent
+isolate absent_support : InstanceSource (item := item) (capacity := 2) with absent external
 
 /-- error: module reference source requires existing isolate source in the `with` list -/
 #guard_msgs in
-isolate missing_support : InstanceConsumer (item := item) (capacity := 2) (source := source)
+isolate missing_support : InstanceConsumer (item := item) (capacity := 2) (source := source) external
 
 /-- error: module reference source expects InstanceSource, got OtherInstanceSource -/
 #guard_msgs in
-isolate wrong_provider : InstanceConsumer (item := item) (capacity := 2) (source := other) with other
+isolate wrong_provider : InstanceConsumer (item := item) (capacity := 2) (source := other) with other external
 
 /-- error: incompatible binding for capacity in module reference source -/
 #guard_msgs in
-isolate wrong_capacity : InstanceConsumer (item := item) (capacity := 3) (source := source) with source
+isolate wrong_capacity : InstanceConsumer (item := item) (capacity := 3) (source := source) with source external
 
 /-- error: incompatible binding for item in module reference source -/
 #guard_msgs in
-isolate wrong_sort : InstanceConsumer (item := Bool) (capacity := 2) (source := source) with source
+isolate wrong_sort : InstanceConsumer (item := Bool) (capacity := 2) (source := source) with source external
 
 end InstanceBindingDiagnostics
 
@@ -69,9 +69,9 @@ veil module SharedInstanceProvider
 
 type item
 
-isolate source : InstanceSource (item := item) (capacity := 2)
-isolate left : InstanceConsumer (item := item) (capacity := 2) (source := source) with source
-isolate right : InstanceConsumer (item := item) (capacity := 2) (source := source) with source
+isolate source : InstanceSource (item := item) (capacity := 2) external
+isolate left : InstanceConsumer (item := item) (capacity := 2) (source := source) with source external
+isolate right : InstanceConsumer (item := item) (capacity := 2) (source := source) with source external
 
 safety [both_backed] ∀ i : item, (left.seen i ∨ right.seen i) → source.ready i
 
@@ -98,8 +98,8 @@ veil module ForeignInstanceWrite
 
 type item
 
-isolate source : InstanceSource (item := item) (capacity := 2)
-isolate writer : ForeignWriteConsumer (item := item) (capacity := 2) (source := source) with source
+isolate source : InstanceSource (item := item) (capacity := 2) external
+isolate writer : ForeignWriteConsumer (item := item) (capacity := 2) (source := source) with source external
 
 /-- error: module reference fields are read-only; an instance can write only its own state -/
 #guard_msgs in
@@ -111,8 +111,8 @@ veil module MissingInstanceInitializer
 
 type item
 
-isolate source : InstanceSource (item := item) (capacity := 2)
-isolate consumer : UninitializedConsumer (item := item) (capacity := 2) (source := source) with source
+isolate source : InstanceSource (item := item) (capacity := 2) external
+isolate consumer : UninitializedConsumer (item := item) (capacity := 2) (source := source) with source external
 
 /-- error: module instance consumer has no after_init block; every instance must initialize its state -/
 #guard_msgs in

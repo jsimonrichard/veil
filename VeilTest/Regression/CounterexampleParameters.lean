@@ -82,9 +82,9 @@ veil module CexComposition
 type tenant
 param owner : tenant
 param other : tenant
-isolate ledger : CexLedger (tenant := tenant) (ceiling := 2)
+isolate ledger : CexLedger (tenant := tenant) (ceiling := 2) external
 isolate account : CexAccount (tenant := tenant) (ceiling := 2)
-  (owner := owner) (ledger := ledger) with ledger
+  (owner := owner) (ledger := ledger) with ledger external
 
 assumption [owners_differ] owner ≠ other
 

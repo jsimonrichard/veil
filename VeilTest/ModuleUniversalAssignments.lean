@@ -34,7 +34,7 @@ end UniversalAssignmentTemplate
 
 veil module UniversalAssignmentComposition
 
-isolate table : UniversalAssignmentTemplate
+isolate table : UniversalAssignmentTemplate external
 
 safety [all_filled] (∀ b : Bool, table.filled b) ∧ table.imported = false
 
@@ -74,7 +74,7 @@ end PointCapitalTemplate
 
 veil module PointCapitalComposition
 
-isolate table : PointCapitalTemplate
+isolate table : PointCapitalTemplate external
 safety [exact_choice] ∀ b : Bool, table.selected b ↔ b = table.chosen
 
 #gen_spec
@@ -110,8 +110,8 @@ end DeferredCapitalTemplate
 
 veil module DeferredCapitalComposition
 
-isolate provider : UniversalAssignmentTemplate
-isolate table : DeferredCapitalTemplate (source := provider) with provider
+isolate provider : UniversalAssignmentTemplate external
+isolate table : DeferredCapitalTemplate (source := provider) with provider external
 
 safety [exact_choice] ∀ b : Bool, table.selected b ↔ b = table.N
 

@@ -115,12 +115,12 @@ type customer
 param eastDesk : agent
 param westDesk : agent
 
-isolate venue : ExportScaleVenue (seat := seat)
-isolate alloc : ExportScaleAllocator (seat := seat) (agent := agent) (venue := venue) with venue
+isolate venue : ExportScaleVenue (seat := seat) external
+isolate alloc : ExportScaleAllocator (seat := seat) (agent := agent) (venue := venue) with venue external
 isolate east : ExportScaleOffice (seat := seat) (agent := agent) (customer := customer)
-  (desk := eastDesk) (alloc := alloc) with alloc
+  (desk := eastDesk) (alloc := alloc) with alloc external
 isolate west : ExportScaleOffice (seat := seat) (agent := agent) (customer := customer)
-  (desk := westDesk) (alloc := alloc) with alloc
+  (desk := westDesk) (alloc := alloc) with alloc external
 
 -- Assumptions follow the isolates, once the composite's state is complete.
 assumption [distinct_desks] eastDesk ≠ westDesk

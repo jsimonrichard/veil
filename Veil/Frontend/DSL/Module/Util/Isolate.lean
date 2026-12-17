@@ -15,9 +15,15 @@ open Lean Parser
 namespace Veil
 
 /-- A concrete occurrence of a reusable module, together with the instances
-whose implementations and proved facts are present in its proof context. -/
+whose implementations and proved facts are present in its proof context.
+
+The occurrence's actions become procedures of the composition: the
+environment does not schedule them, and only the composition's own actions
+call them, so their `require`s are proof obligations of the caller, as for any
+procedure call. With `external`, the occurrence's actions stay external actions
+of the composition, which interleaves them with its other actions. -/
 scoped syntax (name := isolateDeclaration) "isolate " ident " : " ident
-  Term.namedArgument* (" with " ident,*)? : command
+  Term.namedArgument* (" with " ident,*)? (&" external")? : command
 
 open Elab Command Term
 
@@ -320,7 +326,7 @@ def elabIsolateDeclaration : CommandElab := fun stx => do
   let mod ← getCurrentModule
   mod.throwIfStateAlreadyDefined
   mod.throwIfSpecAlreadyFinalized
-  let `(command| isolate $id:ident : $target:ident $args:namedArgument* $[with $deps:ident,*]?) := stx
+  let `(command| isolate $id:ident : $target:ident $args:namedArgument* $[with $deps:ident,*]? $[external%$external?]?) := stx
     | throwUnsupportedSyntax
   unless id.getId.isAtomic do
     throwErrorAt id "isolate names must be atomic; nested instance names are not supported"
@@ -383,7 +389,8 @@ def elabIsolateDeclaration : CommandElab := fun stx => do
       unless same do
         throwErrorAt actual "incompatible binding for {formal.name} in module reference {ref.name}"
   let occurrence : ModuleInstance := {
-    name := id.getId, moduleName := template.name, bindings, support, userSyntax := stx }
+    name := id.getId, moduleName := template.name, bindings, support, userSyntax := stx
+    external := external?.isSome }
   let names := declarationNames template |>.map fun name =>
     (id.getId ++ name, specializedIdentifier template id.getId name)
   let primed := fieldNames template |>.map fun name =>
@@ -440,8 +447,24 @@ private partial def pinCallableInstances (mod : Module) (callables : Array Name)
     pinCallableInstances mod callables child
   return stx.setArgs args
 
-/-- Instantiate all declarations before freezing the root state. Every
-occurrence action remains in the concrete root transition system. -/
+/-- Unless the occurrence is `external`, an `action` is replayed as a
+`procedure`, so only the composition's actions reach it. A `transition` has no
+procedure form. -/
+private def internalizeAction (command : Syntax) : CommandElabM Syntax := do
+  if command.isOfKind ``transitionDefinition then
+    throwErrorAt command "a `transition` action cannot be called as a procedure, so it can only be part of an `external` isolate; declare the isolate `external`, or write the action with `action`"
+  unless command.isOfKind ``procedureDefinition || command.isOfKind ``procedureDefinitionWithSpec do
+    return command
+  unless command[0].isOfKind ``actionKind do return command
+  let kind := command[0]
+  let keyword := kind[0]
+  let procedureKeyword := Lean.Syntax.node keyword.getHeadInfo ``kw_procedure
+    #[Lean.Syntax.atom keyword.getHeadInfo "procedure"]
+  return command.setArg 0 (Lean.Syntax.node kind.getHeadInfo ``procedureKind #[procedureKeyword])
+
+/-- Instantiate all declarations before freezing the root state. The
+actions of `external` occurrences remain actions of the concrete root
+transition system. -/
 private def Module.materializeIsolatesCore (mod : Module) : CommandElabM Module := do
   if mod.instances.isEmpty || mod.instancesMaterialized then return mod
   localEnv.modifyModule fun _ => { mod with instancesMaterialized := true, replayingInstance := true }
@@ -478,6 +501,7 @@ private def Module.materializeIsolatesCore (mod : Module) : CommandElabM Module 
     for command in template.templateCommands, scope in template.templateCommandScopes do
       if command.isOfKind ``typeDeclaration || command.isOfKind ``parameterDeclaration then continue
       let specialized ← specializeInDefinitionScope command bindings scope (template.parameters.map (·.name))
+      let specialized ← if occurrence.external then pure specialized else internalizeAction specialized
       rejectForeignWrites specialized foreignFields
       let arguments := scope.instanceParameters.filterMap fun name =>
         match template.parameters.find? (·.name == name) with

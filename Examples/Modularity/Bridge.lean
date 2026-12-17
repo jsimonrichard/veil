@@ -70,9 +70,9 @@ veil module Bridge
 
 type tx
 
-isolate source : Source (tx := tx)
-isolate adapter : Adapter (tx := tx) (source := source) with source
-isolate destination : Destination (tx := tx) (adapter := adapter) with source, adapter
+isolate source : Source (tx := tx) external
+isolate adapter : Adapter (tx := tx) (source := source) with source external
+isolate destination : Destination (tx := tx) (adapter := adapter) with source, adapter external
 
 safety [backed]
   ∀ t : tx, destination.minted t → source.finalized t

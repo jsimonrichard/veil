@@ -55,8 +55,8 @@ veil module LexicalTemplateComposition
 type item
 param n : Nat
 
-isolate provider : InstanceSource (item := item) (capacity := 0)
-isolate counter : LexicalTemplate (item := item) (base := n) (provider := provider) with provider
+isolate provider : InstanceSource (item := item) (capacity := 0) external
+isolate counter : LexicalTemplate (item := item) (base := n) (provider := provider) with provider external
 
 safety [caller_value] counter.stored = n + 7
 
