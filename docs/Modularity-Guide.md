@@ -113,7 +113,12 @@ By default, an occurrence's actions become procedures of the composition: the en
 - `a.stateLens` views the composition's state as an `M.State`: it reads and writes only the fields `M` gives `a`;
 - `a.theoryLens` views the composition's theory as an `M.Theory`.
 
-Veil's actions are generic over such lenses (`IsSubStateOf`, `IsSubReaderOf`), so `M`'s own actions can run on the composition through them. Isolates whose module references another module, and modules with `instantiate` parameters, are not supported yet.
+Veil's actions are generic over such lenses (`IsSubStateOf`, `IsSubReaderOf`), so `M`'s own actions can run on the composition through them. For the initializer and each action `act`, `#gen_projections` also proves two lemmas by `rfl`:
+
+- `a.act_wp_eq`: the composition's procedure for `act` has the weakest precondition of `M.act` run through the lenses;
+- `a.act_wp_lift` and `a.act_ext_wp_lift` (for the external form that `M`'s transitions use): `M.act` through the lenses is `M.act` on `a`'s own state, with the result written back through the lens.
+
+They are stated for a constant failure handler, because exception ids are numbered per module. Isolates whose module references another module, and modules with `instantiate` parameters, are not supported yet.
 
 A command that generates the composition's actions from its isolates' actions can get each action of an isolate's module, specialized to that occurrence, from `Module.occurrenceActions`. The action keeps its parameter names, and the procedure that runs it in the composition is `callee`.
 

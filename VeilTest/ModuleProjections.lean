@@ -83,6 +83,23 @@ invariant [trivial] True
 #gen_spec
 end ProjSource
 
+/-! For the initializer and each action, `#gen_projections` proves by `rfl`
+that the composition's procedure has the weakest precondition of the module's
+action through the lenses (`_wp_eq`), and that the action through the lenses
+is the action on the isolate's own state (`_wp_lift`, `_ext_wp_lift`). -/
+/-- info: 'ProjPair.b.increment_wp_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms ProjPair.b.increment_wp_eq
+
+#guard_msgs(drop info) in
+#check @ProjPair.a.initializer_wp_eq
+#guard_msgs(drop info) in
+#check @ProjPair.a.initializer_wp_lift
+#guard_msgs(drop info) in
+#check @ProjPair.b.increment_wp_lift
+#guard_msgs(drop info) in
+#check @ProjPair.b.increment_ext_wp_lift
+
 /-! Isolates of different modules get lenses onto their own modules. -/
 veil module ProjMixed
 type node
@@ -102,6 +119,9 @@ example (node : Type) [DecidableEq node] [Inhabited node]
     (s : ProjMixed.State (ProjMixed.FieldAbstractType node)) :
     ((ProjMixed.log.stateLens node).getFrom s : ProjSource.State (ProjSource.FieldAbstractType node)).finalized =
       s.inst_3_log__field__finalized := rfl
+
+#guard_msgs(drop info) in
+#check @ProjMixed.log.finalize_wp_eq
 
 veil module ProjReader
 type tx
