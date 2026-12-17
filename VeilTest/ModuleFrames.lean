@@ -37,8 +37,8 @@ end FrameConsumer
 
 veil module SemanticFrameFailure
 
-isolate p : FrameProvider
-isolate a : FrameConsumer (provider := p) with p
+isolate p : FrameProvider external
+isolate a : FrameConsumer (provider := p) with p external
 
 safety [trivial_safety] True
 
@@ -73,8 +73,8 @@ end GuardedFrameConsumer
 
 veil module GuardedFrameInitialization
 
-isolate p : FrameProvider
-isolate a : GuardedFrameConsumer (provider := p) with p
+isolate p : FrameProvider external
+isolate a : GuardedFrameConsumer (provider := p) with p external
 
 #gen_spec
 #guard_msgs(error, drop info, drop warning) in

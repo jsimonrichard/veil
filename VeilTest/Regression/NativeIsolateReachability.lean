@@ -20,7 +20,7 @@ end NativeCell
 
 veil module NativeOccurrence
 
-isolate cell : NativeCell
+isolate cell : NativeCell external
 invariant [clear] cell.flag = false
 
 #gen_spec

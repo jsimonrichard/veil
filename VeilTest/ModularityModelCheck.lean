@@ -31,9 +31,9 @@ veil module FiniteBridgeInstances
 
 type tx
 
-isolate source : Source (tx := tx)
-isolate adapter : Adapter (tx := tx) (source := source) with source
-isolate destination : Destination (tx := tx) (adapter := adapter) with source, adapter
+isolate source : Source (tx := tx) external
+isolate adapter : Adapter (tx := tx) (source := source) with source external
+isolate destination : Destination (tx := tx) (adapter := adapter) with source, adapter external
 
 safety [backed] ∀ t : tx, destination.minted t → source.finalized t
 
@@ -47,8 +47,8 @@ end FiniteBridgeInstances
 
 veil module FiniteCounterInstances
 
-isolate left : BoundedCounter (limit := 2)
-isolate right : BoundedCounter (limit := 3)
+isolate left : BoundedCounter (limit := 2) external
+isolate right : BoundedCounter (limit := 3) external
 
 safety [bounds] left.value ≤ 2 ∧ right.value ≤ 3
 termination [done] left.value = 2 ∧ right.value = 3
@@ -65,9 +65,9 @@ veil module FiniteSharedProvider
 
 type item
 
-isolate source : InstanceSource (item := item) (capacity := 2)
-isolate left : InstanceConsumer (item := item) (capacity := 2) (source := source) with source
-isolate right : InstanceConsumer (item := item) (capacity := 2) (source := source) with source
+isolate source : InstanceSource (item := item) (capacity := 2) external
+isolate left : InstanceConsumer (item := item) (capacity := 2) (source := source) with source external
+isolate right : InstanceConsumer (item := item) (capacity := 2) (source := source) with source external
 
 safety [backed] ∀ i : item, (left.seen i ∨ right.seen i) → source.ready i
 

@@ -32,7 +32,7 @@ end DefinitionScopeTemplate
 
 veil module DefinitionScopeComposition
 
-isolate component : DefinitionScopeTemplate
+isolate component : DefinitionScopeTemplate external
 safety [accepted_value] component.accepted
 
 #gen_spec
@@ -66,7 +66,7 @@ macro_rules
 
 veil module MacroScopeComposition
 
-isolate component : MacroScopeTemplate
+isolate component : MacroScopeTemplate external
 safety [accepted_value] component.accepted
 
 #gen_spec
@@ -107,9 +107,9 @@ invariant [fixed] value = false
 end LookupClient
 
 veil module LookupComposition
-isolate nearby : NamespaceLookupCell
-isolate outer : _root_.NamespaceLookupCell
-isolate client : LookupClient (provider := nearby) with nearby
+isolate nearby : NamespaceLookupCell external
+isolate outer : _root_.NamespaceLookupCell external
+isolate client : LookupClient (provider := nearby) with nearby external
 safety [bindings] nearby.value = false ∧ outer.value ∧ client.value = false
 #gen_spec
 #guard_msgs(error, drop info, drop warning) in
@@ -123,8 +123,8 @@ end ModuleLookupScope
 open ModuleLookupScope
 
 veil module OpenModuleLookupComposition
-isolate nearby : ModuleLookupScope.NamespaceLookupCell
-isolate client : LookupClient (provider := nearby) with nearby
+isolate nearby : ModuleLookupScope.NamespaceLookupCell external
+isolate client : LookupClient (provider := nearby) with nearby external
 safety [bindings] nearby.value = false ∧ client.value = false
 #gen_spec
 #guard_msgs(error, drop info, drop warning) in

@@ -37,8 +37,8 @@ veil module RejectedRevocationComposition
 
 type transaction
 
-isolate source : RevocableProvider (transaction := transaction)
-isolate consumer : RevocationConsumer (transaction := transaction) (source := source) with source
+isolate source : RevocableProvider (transaction := transaction) external
+isolate consumer : RevocationConsumer (transaction := transaction) (source := source) with source external
 
 safety [backed] ∀ t : transaction, consumer.accepted t → source.finalized t
 

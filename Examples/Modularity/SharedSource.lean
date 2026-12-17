@@ -10,9 +10,9 @@ veil module SharedSource
 
 type tx
 
-isolate source : Source (tx := tx)
-isolate first : Adapter (tx := tx) (source := source) with source
-isolate second : Adapter (tx := tx) (source := source) with source
+isolate source : Source (tx := tx) external
+isolate first : Adapter (tx := tx) (source := source) with source external
+isolate second : Adapter (tx := tx) (source := source) with source external
 
 safety [both_backed]
   ∀ t : tx, (first.relayed t ∨ second.relayed t) → source.finalized t

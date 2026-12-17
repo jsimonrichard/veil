@@ -41,8 +41,8 @@ end CertifiedSummaryAdapter
 veil module SummaryComposition
 
 type tx
-isolate s : CertifiedSummarySource (tx := tx)
-isolate a : CertifiedSummaryAdapter (tx := tx) (source := s) with s
+isolate s : CertifiedSummarySource (tx := tx) external
+isolate a : CertifiedSummaryAdapter (tx := tx) (source := s) with s external
 
 #gen_spec
 #guard_msgs(error, drop info, drop warning) in

@@ -69,7 +69,7 @@ veil module FixedInstanceRoot
 instantiate customOne : OfNat Nat (nat_lit 1)
 instantiate unrelated : UnrelatedRootClass
 individual callerValue : Nat
-isolate s : FixedInstanceSource
+isolate s : FixedInstanceSource external
 
 action caller_uses_custom { callerValue := 1 }
 
@@ -134,8 +134,8 @@ veil module DistinctSourceInstances
 
 instantiate callerOne : OfNat Nat (nat_lit 1)
 instantiate unrelated : UnrelatedRootClass
-isolate a : DeclaredInstanceSource
-isolate b : DeclaredInstanceSource
+isolate a : DeclaredInstanceSource external
+isolate b : DeclaredInstanceSource external
 
 #gen_spec
 #guard_msgs(error, drop info, drop warning) in
@@ -219,9 +219,9 @@ veil module ValueDictionaryRoot
 
 param callerDictionary : OfNat Nat (nat_lit 1)
 instantiate unrelated : UnrelatedRootClass
-isolate fixed : FixedInstanceSource
+isolate fixed : FixedInstanceSource external
 isolate chosen : ValueDictionarySource
-  (dictionary := (⟨nat_lit 5⟩ : OfNat Nat (nat_lit 1)))
+  (dictionary := (⟨nat_lit 5⟩ : OfNat Nat (nat_lit 1))) external
 
 #gen_spec
 #guard_msgs(error, drop info, drop warning) in
@@ -260,7 +260,7 @@ veil module GenericValueRoot
 #guard_msgs in
 isolate s : GenericValueSource
   (payload := OfNat Nat (nat_lit 1))
-  (data := (⟨nat_lit 6⟩ : OfNat Nat (nat_lit 1)))
+  (data := (⟨nat_lit 6⟩ : OfNat Nat (nat_lit 1))) external
 
 end GenericValueRoot
 
@@ -279,13 +279,13 @@ veil module RejectedClassFamily
 
 /-- error: module type families must have a fixed non-class result type; declare class evidence explicitly -/
 #guard_msgs(error, drop warning) in
-isolate s : TypeFamilySource (family := fun _ => OfNat Nat (nat_lit 1))
+isolate s : TypeFamilySource (family := fun _ => OfNat Nat (nat_lit 1)) external
 
 end RejectedClassFamily
 
 veil module DataFamilyComposition
 
-isolate s : TypeFamilySource (family := fun n => Fin (n + 1))
+isolate s : TypeFamilySource (family := fun n => Fin (n + 1)) external
 #gen_spec
 #guard_msgs(error, drop info, drop warning) in
 #check_invariants
@@ -307,8 +307,8 @@ end DictionaryFieldSource
 veil module ForeignDictionaryFieldRoot
 
 individual callerDictionary : OfNat Nat (nat_lit 1)
-isolate fixed : FixedInstanceSource
-isolate own : DictionaryFieldSource
+isolate fixed : FixedInstanceSource external
+isolate own : DictionaryFieldSource external
 procedure read_root_dictionary { return (1 : Nat) }
 invariant [root_owns_dictionary] (1 : Nat) = callerDictionary.ofNat
 

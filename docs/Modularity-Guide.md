@@ -81,9 +81,9 @@ veil module Bridge
 
 type tx
 
-isolate source : Source (tx := tx)
-isolate adapter : Adapter (tx := tx) (source := source) with source
-isolate destination : Destination (tx := tx) (adapter := adapter) with source, adapter
+isolate source : Source (tx := tx) external
+isolate adapter : Adapter (tx := tx) (source := source) with source external
+isolate destination : Destination (tx := tx) (adapter := adapter) with source, adapter external
 
 safety [backed]
   ∀ t : tx, destination.minted t → source.finalized t
@@ -105,6 +105,8 @@ The final property follows from the adapter and destination invariants. Their pr
 Invariants hold at external action boundaries. Internal procedures do not acquire a fresh invariant assumption at each call. Their standalone contract obligations use their explicit requirements and the module's immutable theory assumptions. An external action contract may use its selected boundary invariants; its generated theorem retains the invariant precondition.
 
 ## Instances, initialization, and frames
+
+By default, an occurrence's actions become procedures of the composition: the environment does not schedule them, and only the composition's own actions call them, as in `action step { require a.value < 3; a.increment }`. A called action's `require` is then a proof obligation of the caller, so the caller restates the guards it relies on. `isolate a : M … external` keeps the occurrence's actions as external actions of the composition, interleaved with its other actions; the examples below use it. A `transition` action cannot be called as a procedure, so it needs an `external` isolate.
 
 [TwoCounters](../Examples/Modularity/Counters.lean) instantiates the same module with limits 2 and 3. Each occurrence owns distinct state, even when all its types match another occurrence's types. [SharedSource](../Examples/Modularity/SharedSource.lean) binds two adapters to one source and verifies that both relay histories remain backed by that source.
 
@@ -159,6 +161,6 @@ These theorems are conditional on concrete reachability under the stated theory 
 
 This implementation handles safety of a concrete composition. It does not transfer LTL liveness, fairness, or response-time bounds. Those require additional scheduling, termination, time, and refinement arguments.
 
-Use top-level module definitions and instantiate their leaf components explicitly. Nested composed-module instantiation and cross-instance procedure calls are not supported yet; dependency state reads are supported. Unsupported custom binding syntax, runtime syntax quotations, unsafe class-producing type specialization, and other unsupported template constructs fail with diagnostics instead of being replayed with a changed meaning.
+Use top-level module definitions and instantiate their leaf components explicitly. Nested composed-module instantiation and calls from one occurrence into another are not supported yet; dependency state reads, and calls from the composition's own actions into an occurrence, are supported. Unsupported custom binding syntax, runtime syntax quotations, unsafe class-producing type specialization, and other unsupported template constructs fail with diagnostics instead of being replayed with a changed meaning.
 
 For the source study and design rationale, see the [design notes](design/ivy-modularity/README.md).
