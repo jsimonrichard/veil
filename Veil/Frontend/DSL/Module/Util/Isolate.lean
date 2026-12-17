@@ -462,6 +462,29 @@ private def internalizeAction (command : Syntax) : CommandElabM Syntax := do
     #[Lean.Syntax.atom keyword.getHeadInfo "procedure"]
   return command.setArg 0 (Lean.Syntax.node kind.getHeadInfo ``procedureKind #[procedureKeyword])
 
+/-- The bindings that specialize `template`'s commands to `occurrence`: its
+pinned arguments, the fresh names of its declarations and fields, and the
+fields of the occurrences its module references name, which are returned
+separately because the occurrence may only read them. -/
+private def occurrenceBindings (template : Module) (occurrence : ModuleInstance) :
+    CommandElabM (Array (Name × Term) × Array Name) := do
+  let mut bindings := occurrence.bindings.filter fun (name, _) =>
+    !template.moduleReferences.any (·.name == name)
+  bindings := bindings ++ (declarationNames template |>.map fun name =>
+    (name, (mkIdent (specializedIdentifier template occurrence.name name) : Term)))
+  bindings := bindings ++ (fieldNames template |>.map fun name =>
+    (name.appendAfter "'", (mkIdent ((instanceIdentifier occurrence.name name).appendAfter "'") : Term)))
+  let mut foreignFields : Array Name := #[]
+  for ref in template.moduleReferences do
+    let actual := (occurrence.bindings.find? (·.1 == ref.name)).get!.2.raw.getId
+    let some referenced ← getModuleTemplate? ref.moduleName | unreachable!
+    for field in fieldNames referenced do
+      let concrete := instanceIdentifier actual field
+      bindings := bindings.push (ref.name ++ field, mkIdent concrete)
+      bindings := bindings.push (ref.name ++ field.appendAfter "'", mkIdent (concrete.appendAfter "'"))
+      foreignFields := foreignFields.push concrete
+  return (bindings, foreignFields)
+
 /-- Instantiate all declarations before freezing the root state. The
 actions of `external` occurrences remain actions of the concrete root
 transition system. -/
@@ -483,21 +506,7 @@ private def Module.materializeIsolatesCore (mod : Module) : CommandElabM Module 
       if p.kind == .moduleTypeclass .userDefined then
         some (specializedIdentifier template occurrence.name p.name)
       else none
-    let mut bindings := occurrence.bindings.filter fun (name, _) =>
-      !template.moduleReferences.any (·.name == name)
-    bindings := bindings ++ (declarationNames template |>.map fun name =>
-      (name, (mkIdent (specializedIdentifier template occurrence.name name) : Term)))
-    bindings := bindings ++ (fieldNames template |>.map fun name =>
-      (name.appendAfter "'", (mkIdent ((instanceIdentifier occurrence.name name).appendAfter "'") : Term)))
-    let mut foreignFields : Array Name := #[]
-    for ref in template.moduleReferences do
-      let actual := (occurrence.bindings.find? (·.1 == ref.name)).get!.2.raw.getId
-      let some referenced ← getModuleTemplate? ref.moduleName | unreachable!
-      for field in fieldNames referenced do
-        let concrete := instanceIdentifier actual field
-        bindings := bindings.push (ref.name ++ field, mkIdent concrete)
-        bindings := bindings.push (ref.name ++ field.appendAfter "'", mkIdent (concrete.appendAfter "'"))
-        foreignFields := foreignFields.push concrete
+    let (bindings, foreignFields) ← occurrenceBindings template occurrence
     for command in template.templateCommands, scope in template.templateCommandScopes do
       if command.isOfKind ``typeDeclaration || command.isOfKind ``parameterDeclaration then continue
       let specialized ← specializeInDefinitionScope command bindings scope (template.parameters.map (·.name))
@@ -583,5 +592,90 @@ def Module.materializeIsolates (mod : Module) : CommandElabM Module := do
     let failed ← get
     set { saved with messages := failed.messages, traceState := failed.traceState }
     throw ex
+
+
+/-- An action of an isolate's module, specialized to one occurrence, for
+commands that generate actions of the composition from its isolates' actions. -/
+structure OccurrenceAction where
+  /-- The action's name in its module. -/
+  name : Name
+  /-- The procedure of the composition that runs the action for this
+  occurrence; for an `external` occurrence, it is also an action. -/
+  callee : Name
+  /-- The action's parameters, under their names in the module. -/
+  parameters : Array Ident
+  /-- The action's parameter declarations (the optional `explicitBinders`
+  node of `command`), specialized to the occurrence. `actionBinderGroups`
+  reads them. -/
+  binders : Syntax
+  /-- The action's declaration, specialized to the occurrence: its state,
+  declarations and module parameters are the occurrence's, and its parameters
+  keep their names in the module. It keeps the module's source positions. -/
+  command : Syntax
+deriving Inhabited
+
+/-- The groups of an action's parameter declarations (the optional
+`explicitBinders` node of its declaration): the names each group binds, with
+the group's type if it has one. -/
+def actionBinderGroups (binders : Syntax) : CommandElabM (Array (Array Ident × Option Term)) := do
+  if binders.isNone then return #[]
+  let binders := binders[0]
+  unless binders.isOfKind ``Lean.explicitBinders do
+    throwErrorAt binders "unexpected action parameters"
+  let inner := binders[0]
+  let groups := if inner.isOfKind ``Lean.unbracketedExplicitBinders then #[inner] else inner.getArgs
+  groups.mapM fun group => do
+    let (idents, type?) ←
+      if group.isOfKind ``Lean.bracketedExplicitBinders then
+        pure (group[1].getArgs, some group[3])
+      else if group.isOfKind ``Lean.unbracketedExplicitBinders then
+        pure (group[0].getArgs, if group[1].isNone then none else some group[1][1])
+      else throwErrorAt group "unexpected action parameters"
+    let idents ← idents.mapM fun ident => do
+      unless ident.isOfKind ``Lean.binderIdent && ident[0].isIdent do
+        throwErrorAt ident "an action parameter must be named to be passed on"
+      pure (⟨ident[0]⟩ : Ident)
+    return (idents, type?.map (⟨·⟩))
+
+/-- The names an action's parameter declarations bind, in order. -/
+private def actionParameterIdents (binders : Syntax) : CommandElabM (Array Ident) :=
+  return (← actionBinderGroups binders).flatMap (·.1)
+
+private partial def replaceIdents (replacements : Array (Name × Syntax)) : Syntax → Syntax
+  | stx@(.ident ..) => (replacements.find? (·.1 == stx.getId)).map (·.2) |>.getD stx
+  | .node info kind args => .node info kind (args.map (replaceIdents replacements))
+  | stx => stx
+
+/-- The actions (declared with `action`) of `occurrence`'s module, specialized
+to `occurrence`. -/
+def Module.occurrenceActions (mod : Module) (occurrence : Name) : CommandElabM (Array OccurrenceAction) := do
+  let some instance_ := mod.instances.find? (·.name == occurrence)
+    | throwError "unknown isolate {occurrence}"
+  let some template ← getModuleTemplate? instance_.moduleName
+    | throwError "unknown module {instance_.moduleName} of isolate {occurrence}"
+  let (bindings, _) ← occurrenceBindings template instance_
+  let parameters := template.parameters.map (·.name)
+  let mut actions := #[]
+  for command in template.templateCommands, scope in template.templateCommandScopes do
+    unless command[0].isOfKind ``actionKind &&
+        (command.isOfKind ``procedureDefinition || command.isOfKind ``procedureDefinitionWithSpec) do
+      continue
+    let name := command[1].getId
+    -- Recording the module renames a parameter that clashes with one of its
+    -- names; the parameter is still the user's.
+    let sourceParameters := (← actionParameterIdents command[2]).map fun source =>
+      mkIdentFrom source source.getId.eraseMacroScopes
+    let specialized ← specializeInDefinitionScope command bindings scope parameters
+    let renamed ← actionParameterIdents specialized[2]
+    unless renamed.size == sourceParameters.size do
+      throwError "specializing action {name} for {occurrence} changed its parameters"
+    -- Specialization renames binders hygienically; restore the module's names.
+    let restore := renamed.zip sourceParameters |>.map fun (hygienic, source) =>
+      (hygienic.getId, source.raw)
+    let command := replaceIdents restore specialized
+    actions := actions.push {
+      name, callee := specializedIdentifier template occurrence name
+      parameters := sourceParameters, binders := command[2], command }
+  return actions
 
 end Veil
