@@ -1436,7 +1436,7 @@ external guard interpretation. It is never added to dispatch; the composed
 initializer still executes the original blocks in order. -/
 def Module.defineInstanceInitializerFrame (mod : Module) (owner : Name)
     (body : ActionSyntax) : CommandElabM Module := do
-  let info := ProcedureInfo.procedure (.mkSimple s!"inst_{owner.toString.length}_{owner}__initializer")
+  let info := ProcedureInfo.procedure (isolateInitializerName owner)
   let binders ← (← mod.declarationBaseParams (.procedure info)).mapM (·.binder)
   let (extras, expr) ← liftTermElabMWithBinders binders fun vs =>
     elabProcedureBody vs info none body

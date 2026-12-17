@@ -156,8 +156,6 @@ def Module.finishTemplateSpec (mod : Module) (stx : Syntax) : CommandElabM Bool 
   return true
 
 
-private def instanceIdentifier (occurrence field : Name) (kind : String := "field") : Name :=
-  .mkSimple s!"inst_{occurrence.toString.length}_{occurrence}__{kind}__{field}"
 
 /-- Elaborate arguments at the instantiation site and retain canonical syntax
 with explicit constants, types, and instances. A checked round trip pins the
@@ -274,11 +272,11 @@ private def specializedIdentifier (mod : Module) (occurrence name : Name) : Name
   let isProcedure := mod.templateCommands.any fun stx =>
     (stx.isOfKind ``procedureDefinition || stx.isOfKind ``procedureDefinitionWithSpec ||
       stx.isOfKind ``transitionDefinition) && stx[1].getId == name
-  if isAssertion then instanceIdentifier occurrence name "invariant"
-  else if isProcedure then instanceIdentifier occurrence name "procedure"
+  if isAssertion then isolateMemberName occurrence name "invariant"
+  else if isProcedure then isolateMemberName occurrence name "procedure"
   else if mod.templateCommands.any (fun stx => stx.isOfKind ``instanceDeclaration && stx[1].getId == name) then
-    instanceIdentifier occurrence name "instance"
-  else instanceIdentifier occurrence name
+    isolateMemberName occurrence name "instance"
+  else isolateMemberName occurrence name
 
 private partial def rejectForeignWrites (stx : Syntax) (foreignFields : Array Name) :
     CommandElabM Unit := do
@@ -394,7 +392,7 @@ def elabIsolateDeclaration : CommandElab := fun stx => do
   let names := declarationNames template |>.map fun name =>
     (id.getId ++ name, specializedIdentifier template id.getId name)
   let primed := fieldNames template |>.map fun name =>
-    (id.getId ++ name.appendAfter "'", (instanceIdentifier id.getId name).appendAfter "'")
+    (id.getId ++ name.appendAfter "'", (isolateMemberName id.getId name).appendAfter "'")
   localEnv.modifyModule fun _ => { mod with
     instances := mod.instances.push occurrence
     instanceNames := mod.instanceNames ++ names ++ primed
@@ -473,17 +471,27 @@ private def occurrenceBindings (template : Module) (occurrence : ModuleInstance)
   bindings := bindings ++ (declarationNames template |>.map fun name =>
     (name, (mkIdent (specializedIdentifier template occurrence.name name) : Term)))
   bindings := bindings ++ (fieldNames template |>.map fun name =>
-    (name.appendAfter "'", (mkIdent ((instanceIdentifier occurrence.name name).appendAfter "'") : Term)))
+    (name.appendAfter "'", (mkIdent ((isolateMemberName occurrence.name name).appendAfter "'") : Term)))
   let mut foreignFields : Array Name := #[]
   for ref in template.moduleReferences do
     let actual := (occurrence.bindings.find? (·.1 == ref.name)).get!.2.raw.getId
     let some referenced ← getModuleTemplate? ref.moduleName | unreachable!
     for field in fieldNames referenced do
-      let concrete := instanceIdentifier actual field
+      let concrete := isolateMemberName actual field
       bindings := bindings.push (ref.name ++ field, mkIdent concrete)
       bindings := bindings.push (ref.name ++ field.appendAfter "'", mkIdent (concrete.appendAfter "'"))
       foreignFields := foreignFields.push concrete
   return (bindings, foreignFields)
+
+/-- `template`'s sort and parameter arguments as `occurrence` binds them, in
+`template`'s parameter order: the arguments of `M.State`, `M.Theory` and
+`M.Label` for that occurrence. -/
+def Module.occurrenceTypeArguments (template : Module) (occurrence : ModuleInstance) :
+    CommandElabM (Array Term) :=
+  template.uninterpretedParams.mapM fun p => do
+    let some (_, value) := occurrence.bindings.find? (·.1 == p.name)
+      | throwError "isolate {occurrence.name} does not bind parameter {p.name} of {template.name}"
+    return value
 
 /-- Instantiate all declarations before freezing the root state. The
 actions of `external` occurrences remain actions of the concrete root
@@ -520,7 +528,7 @@ private def Module.materializeIsolatesCore (mod : Module) : CommandElabM Module 
           else if specialized.isOfKind ``stateComponentDeclaration then none
           else some (mkIdent (specializedIdentifier template occurrence.name name) : Term)
         | none => none
-      let instanceFields := template.templateInstanceFields.map (instanceIdentifier occurrence.name ·)
+      let instanceFields := template.templateInstanceFields.map (isolateMemberName occurrence.name ·)
       let replay : SourceReplay := { command := specialized, scope, classes, arguments, instanceFields }
       if specialized.isOfKind ``instanceDeclaration then
         requirements := requirements.push replay
@@ -569,7 +577,7 @@ private def Module.materializeIsolatesCore (mod : Module) : CommandElabM Module 
     let mod ← (← getCurrentModule).defineInstanceInitializerFrame owner body
     let mod := { mod with sourceCommandScope? := none, sourceInstanceNames? := none, sourceInstanceArguments := #[], sourceInstanceFieldNames? := none }
     localEnv.modifyModule (fun _ => mod)
-    let name := Name.mkSimple s!"inst_{owner.toString.length}_{owner}__initializer"
+    let name := isolateInitializerName owner
     let call ← mod.explicitClassCall name #[]
     items := items.push (← `(doSeqItem| $call:term))
   if initializers.isEmpty then throwError "instantiated modules require after_init blocks"

@@ -321,16 +321,28 @@ def Module.sortParams (mod : Module) : Array (Parameter × SortKind) := mod.sort
 
 /-- Filters and maps over uninterpreted parameters, including sorts and user-declared
 parameters. These parameterize `State`, `Theory`, `Label`, etc. -/
-private def Module.uninterpretedParamFilterMapFn [Monad m] (mod : Module) (f : Parameter → m α) : m (Array α) := do
-  mod.parameters.filterMapM fun p => do match p.kind with
-  | .sort _ | .userParameter => f p
-  | _ => pure .none
+def Module.uninterpretedParams (mod : Module) : Array Parameter :=
+  mod.parameters.filter fun p => match p.kind with
+  | .sort _ | .userParameter => true
+  | _ => false
+
+private def Module.uninterpretedParamFilterMapFn [Monad m] (mod : Module) (f : Parameter → m α) : m (Array α) :=
+  mod.uninterpretedParams.mapM f
 
 def Module.uninterpretedParamBinders [Monad m] [MonadQuotation m] (mod : Module) : m (Array (TSyntax `Lean.Parser.Term.bracketedBinder)) :=
   mod.uninterpretedParamFilterMapFn (·.binder)
 
 def Module.uninterpretedParamIdents [Monad m] [MonadQuotation m] (mod : Module) : m (Array Ident) := do
   mod.uninterpretedParamFilterMapFn (·.ident)
+
+/-- The binders of a theorem about the module's generated declarations: its
+uninterpreted parameters, then its sort-assumption instances. Both named
+sort-assumption slots are kept: generated calls pass exact dictionaries, even
+when another instance of the same type is in scope. -/
+def Module.theoremBinders [Monad m] [MonadQuotation m] (mod : Module) : m (Array (TSyntax `Lean.Parser.Term.bracketedBinder)) := do
+  let sortClassBinders ← (mod.parameters.filter fun p =>
+    p.kind == .moduleTypeclass .sortAssumption).mapM (·.binder)
+  return (← mod.uninterpretedParamBinders) ++ sortClassBinders
 
 /-- Almost the same as `Module.uninterpretedParamBinders`, but this is _only_ for uninterpreted parameters
 of theory or states, or their related definitions (e.g., `casesOn` functions). -/
