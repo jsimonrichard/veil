@@ -524,16 +524,20 @@ private def isStateName (n : Name) : Bool :=
 
 /-- The hypotheses on the numbers of steps `ks` of the segments. A segment's cap is left out when
 the bound on all the steps implies it. -/
-private def segmentStepsHyps (ks : Array Ident) : SegmentSteps → TermElabM (Array Term)
+private def segmentStepsHyps (ks : Array Ident) (steps : SegmentSteps) : TermElabM (Array Term) := do
+  let k (j : Nat) : TermElabM Ident := do
+    let some k := ks[j]? | throwError "segment {j} of the trace has no step count (of {ks.size})"
+    return k
+  match steps with
   | .exactly _ => pure #[]
   | .below n caps => do
-    let k₀ : Ident := ks[0]?.getD (mkIdent `k)
-    let total ← ks[1:].toArray.foldlM (init := (k₀ : Term)) fun acc k => `(term| $acc + $k)
+    let total ← (List.range (ks.size - 1)).foldlM (init := ((← k 0) : Term))
+      fun acc j => do `(term| $acc + $(← k (j + 1)))
     let mut hyps := #[← `(term| $total < $(quote n))]
     for h : j in [:caps.size] do
-      if caps[j] + 1 < n then hyps := hyps.push (← `(term| $(ks[j]?.getD (mkIdent `k)) ≤ $(quote caps[j])))
+      if caps[j] + 1 < n then hyps := hyps.push (← `(term| $(← k j) ≤ $(quote caps[j])))
     return hyps
-  | .within caps => caps.mapIdxM fun j c => `(term| $(ks[j]?.getD (mkIdent `k)) ≤ $(quote c))
+  | .within caps => caps.mapIdxM fun j c => do `(term| $(← k j) ≤ $(quote c))
 
 /-- The reachability statement of `spec` (see above): `∃ …, chain` when `existential`, and otherwise
 `∀ … ks, hyps → ∀ states, ¬ chain`. -/
@@ -1116,23 +1120,17 @@ def reproveWithSolver (stmt proof : Expr) (what : MessageData) : TermElabM Expr 
   catch ex => throwError "{what}, but `veil_bmc` with `veil.solver` {solver} could not prove it: \
     {ex.toMessageData}"
 
-/-- The name of the action a step of a trace took. -/
-private def actionOfLabel (label : Expr) : Name :=
-  match label.getAppFn with
-  | .const (.str _ act) _ => .mkSimple act
-  | _ => `any_action
-
 /-- A `sat trace` command with the explicit steps of the trace found: `steps` has the slots of each
 segment that take a step. `forText` is the source of the theory of `for`, if any. -/
-def recheckCommand (name : Option Name) (spec : TraceSpec) (tr : VeilTrace)
-    (steps : Array (Array Nat)) (forText : Option String := none) : CoreM String := do
+def recheckCommand (mod : Module) (name : Option Name) (spec : TraceSpec) (tr : VeilTrace)
+    (steps : Array (Array Nat)) (forText : Option String := none) : MetaM String := do
   let mut lines := #[]
   let mut j := 0
   for line in spec do
     match line with
     | .anyActions | .anyNOrFewerActions _ =>
       for i in steps[j]! do
-        lines := lines.push s!"{actionOfLabel (tr.labelExprs[i - 1]?.getD (mkConst `none))}"
+        lines := lines.push s!"{(← stepAction mod tr i).1}"
       j := j + 1
     | .action n => lines := lines.push s!"{n}"
     | .anyAction => lines := lines.push "any action"
@@ -1220,7 +1218,7 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec)
       -- The theorem is stated over reachability, and proved from the replayed trace.
       let clean ← mkReachStatementExpr mod spec (.exactly counts) true ct?
       return (clean, ← proveReachExists mod spec counts clean stmt proof)
-    let recheck ← recheckCommand name spec result.found result.steps (for?.map (·.text))
+    let recheck ← recheckCommand mod name spec result.found result.steps (for?.map (·.text))
     return (result, existence?, recheck, ← traceDisplay result.found true)
   if let (some n, some (stmt, proof)) := (name, existence?) then
     liftCoreM <| addDecl <| .thmDecl
@@ -1271,7 +1269,7 @@ def elabTraceRefute (name : Option Name) (spec : TraceSpec) (for? : Option Trace
           withOptions (veil.smt.trust.set · true) <| shrinkTrace mod spec caps st ct?
         else pure { length := totalSteps steps, found := tr, steps, queries := 1 }
       trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
-      return Sum.inr (result, ← recheckCommand none spec result.found result.steps
+      return Sum.inr (result, ← recheckCommand mod none spec result.found result.steps
         (for?.map (·.text)), ← traceDisplay result.found false)
     | .failed reason => throwError (queryFailed spec limit reason)
   match outcome with

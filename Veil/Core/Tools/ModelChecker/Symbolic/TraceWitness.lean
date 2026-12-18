@@ -135,7 +135,7 @@ private def stateIndex? (n : Name) : Option Nat := do
   rest.toNat?
 
 /-- The action a step of the trace took, and the arguments it took it with. -/
-private def stepAction (mod : Module) (tr : VeilTrace) (trIdx : Nat) : MetaM (Name × Array Expr) := do
+def stepAction (mod : Module) (tr : VeilTrace) (trIdx : Nat) : MetaM (Name × Array Expr) := do
   let some label := tr.labelExprs[trIdx - 1]?
     | throwError "the trace has no step {trIdx}"
   let label ← instantiateMVars label
@@ -254,7 +254,10 @@ syntax (name := veilTraceWitness) "veil_trace_witness" : tactic
 def VeilTrace.describe (tr : VeilTrace) : MessageData := Id.run do
   let mut msg := m!"theory: {tr.theoryExpr}"
   for h : i in [:tr.stateExprs.size] do
-    if i > 0 then msg := msg ++ m!"\nstep {i}: {tr.labelExprs[i - 1]?.getD (mkConst `none)}"
+    if i > 0 then
+      msg := msg ++ match tr.labelExprs[i - 1]? with
+        | some label => m!"\nstep {i}: {label}"
+        | none => m!"\nstep {i}: (the trace records no action)"
     msg := msg ++ m!"\nstate {i}: {tr.stateExprs[i]}"
   return msg
 
