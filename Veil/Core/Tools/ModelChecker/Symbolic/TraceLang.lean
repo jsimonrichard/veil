@@ -1349,9 +1349,12 @@ def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `id
     let (assertion, _) ← mkTraceStatement mod (parsedSpec.flatMap expandTraceLine)
       (existential := isExpectedSat)
     return (assertion, thmName)
-  -- Not in parallel: proofs that ask the solver for a model (`veil_trace_witness`) need the main
-  -- thread (see `Veil/Core/Tools/ModelChecker/Symbolic/TraceWitness.lean`).
-  elabCommand (← `(set_option Elab.async false in theorem $thmName : $assertion := $proofTerm))
+  -- A proof that asks the solver for a model (`veil_trace_witness`) needs the main thread (see
+  -- `Veil/Core/Tools/ModelChecker/Symbolic/TraceWitness.lean`), so it is not elaborated in parallel.
+  if (proofTerm.raw.find? (·.isOfKind `Veil.veilTraceWitness)).isSome then
+    elabCommand (← `(set_option Elab.async false in theorem $thmName : $assertion := $proofTerm))
+  else
+    elabCommand (← `(theorem $thmName : $assertion := $proofTerm))
 
 @[incremental] elab_rules : command
   | `(command| $r:expected_smt_result trace $[[ $name ]]? $[$m:traceMinimal]? $[$f:traceFor]?
