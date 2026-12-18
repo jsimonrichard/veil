@@ -275,7 +275,7 @@ syntax (name := __veil_solve_tr_conservative) "__veil_solve_tr_conservative" : t
 1. Introducing hypotheses with `veil_intros`
 2. Destructing existentials and conjunctions
 3. Simplifying with `nextSimp` and `smtSimp`
-4. Calling `veil_smt` -/
+4. Calling `veil_solve`, which uses the solver `veil.solver` names (`veil_smt` by default) -/
 syntax (name := veil_bmc) "veil_bmc" : tactic
 
 /-- Massage the Veil goal to make it readable. Use this to begin any
@@ -1355,7 +1355,7 @@ def elabVeilBmc : DesugarTacticM Unit := veilWithMainContext do
   let dsimpTac←  `(tactic| try dsimp +$(mkIdent `instances) [$[$dsimpLemmas:ident],*])
   -- Quantifier simplification needs the domain instance even for trusted traces.
   let inferNonemptyTac ← `(tactic| veil_infer_nonempty)
-  let tac ← `(tacticSeq| $inferNonemptyTac:tactic; veil_simp +$(mkIdent `instances) only [$(mkIdent `nextSimp):ident]; veil_simp +$(mkIdent `instances) only [↓ $(mkIdent ``existsQuantifierSimpGuarded):ident]; veil_intros; $inferNonemptyTac:tactic; veil_destruct; $dsimpTac; veil_simp +$(mkIdent `instances) only [$(mkIdent `smtSimp):ident]; $dsimpTac; veil_smt)
+  let tac ← `(tacticSeq| $inferNonemptyTac:tactic; veil_simp +$(mkIdent `instances) only [$(mkIdent `nextSimp):ident]; veil_simp +$(mkIdent `instances) only [↓ $(mkIdent ``existsQuantifierSimpGuarded):ident]; veil_intros; $inferNonemptyTac:tactic; veil_destruct; $dsimpTac; veil_simp +$(mkIdent `instances) only [$(mkIdent `smtSimp):ident]; $dsimpTac; veil_solve)
   veilEvalTactic tac
 
 def elabVeilSplitIfs : DesugarTacticM Unit := veilWithMainContext do

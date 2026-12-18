@@ -35,6 +35,7 @@ initialize
   registerTraceClass `veil.wp
   registerTraceClass `veil.timing
   registerTraceClass `veil.extraction
+  registerTraceClass `veil.trace.search
   -- Performance trace classes (integrate with Lean's profiler)
   registerTraceClass `veil.perf (inherited := true)
   registerTraceClass `veil.perf.elaborator
@@ -156,6 +157,35 @@ register_option veil.smt.trust : Bool := {
 register_option veil.smt.timeout : Nat := {
   defValue := 60
   descr := "Timeout for the SMT solver in seconds. Default is 60 seconds."
+}
+
+register_option veil.trace.maxSteps : Nat := {
+  defValue := 64
+  descr := "The longest trace `sat trace { … any actions … }` searches for. The search fails \
+  with an error if no trace of at most this many steps exists."
+}
+
+register_option veil.trace.initialSteps : Nat := {
+  defValue := 8
+  descr := "The bound `sat trace { … any actions … }` first searches up to; it is doubled until a \
+  trace is found. Set it to a known length (e.g. from `#model_check`) to start there."
+}
+
+register_option veil.trace.shrink : String := {
+  defValue := "binary"
+  descr := "How `sat trace … minimal { … any actions … }` shortens the trace it found. \
+  \"binary\" first asks for one step fewer, then halves the gap between what is known to exist \
+  and what is known not to; \
+  \"linear\" asks for one step fewer each time, which needs a single unsatisfiable query but \
+  can take as many satisfiable ones as the trace has steps."
+}
+
+register_option veil.trace.findShortestCounterexample : Bool := {
+  defValue := true
+  descr := "Whether a failing `unsat trace` with `any actions` or `any n or fewer actions` reports \
+  the shortest counterexample. Shortening it asks the solver a few more queries (as \
+  `veil.trace.shrink` says), only once the claim has failed; they prove no theorem, so they \
+  trust the solver whatever `veil.smt.trust` says."
 }
 
 register_option veil.trace.debug.failDecode : Bool := {

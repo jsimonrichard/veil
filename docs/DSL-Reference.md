@@ -644,7 +644,9 @@ of asking the solver:
 
 - `unsat trace [n] { … } by veil_bmc` states that no execution of the given
   shape exists: `∀ …, ¬ (init ∧ steps ∧ assertions)`. `veil_bmc` proves it with
-  the solver, trusted or reconstructed according to `veil.smt.trust`.
+  the solver `veil.solver` names: SMT by default, trusted or reconstructed
+  according to `veil.smt.trust`; `grind`, which needs no trust; or
+  `grind+smt`, which tries `grind` first.
 - `sat trace [n] { … } by tac` states that such an execution exists:
   `∃ …, init ∧ steps ∧ assertions`. The proof gives the execution.
   `veil_trace_witness` asks the solver for one and replays it: the theorem is
@@ -664,6 +666,80 @@ node`) from the solver's model, proving their axioms by evaluation.
 `veil_trace_witness` needs the main thread: trace commands elaborate their
 theorems with `Elab.async false`, and a theorem written by hand needs
 `set_option Elab.async false in`.
+
+##### Traces of Unknown Length
+
+`any n or fewer actions` stands for at most `n` steps, as many as the solver
+chooses, and `any actions` for at most `veil.trace.maxSteps` (default 64). A
+trace can have several of these lines, between its assertions and actions.
+Veil reports an error if there is no trace within their bounds:
+
+```lean
+sat trace [leader_elected] minimal {
+  any actions
+  assert (∃ l, leader l)
+}
+
+sat trace [elected_then_quiet] {
+  any 4 or fewer actions
+  assert (∃ l, leader l)
+  any 2 or fewer actions
+  assert (∀ n m, ¬ pending n m)
+}
+```
+
+Each query asks for at most `k` steps in all. It unrolls each of these lines to
+at most `k` slots, each one step or one stutter (a slot that keeps the state),
+so it covers every length up to `k`; when the slots could take more than `k`
+steps together, the query also bounds their number. The bound starts at
+`veil.trace.initialSteps` (default 8; set it to a length you know, e.g. from
+`#model_check`) and doubles until a trace is found.
+
+A named trace adds the theorem `leader_elected`: a trace exists with the length
+found, proved by replaying the trace (`veil_trace_witness`), not by trusting the
+solver. With `minimal`, Veil also shortens the trace until no shorter one
+exists, and adds `leader_elected_minimal`: no trace has fewer steps in its
+`any` lines, counted together. To shorten the trace, it first asks for one step fewer, and if
+there is still a trace, halves the gap between the lengths known to have a
+trace and not to (`set_option veil.trace.shrink "linear"` keeps asking for one
+step fewer instead). That theorem comes from a single unsatisfiable query, trusted or
+reconstructed according to `veil.smt.trust`. The search itself always asks SMT,
+since traces are read from its models; with another `veil.solver` (such as
+`grind+smt`), the theorem is proved again by `veil_bmc` with that solver. Veil reports the length,
+the trace's states and actions, and a `sat trace` with the steps it found. The trace
+widget in the infoview shows the same trace. Both leave out the stutters.
+
+The minimum is over every instantiation of the module (sort sizes, theory and
+typeclass instances) that the trace's assertions allow. To get the minimum for
+one particular configuration, pin it down with assertions on the initial state.
+
+In an `unsat trace`, each of these lines means every length within its bound,
+all checked by a single query. Prefer `any n or fewer actions`, which states the
+bound in the trace; `any actions` takes `veil.trace.maxSteps`, whose default,
+64, makes a large query:
+
+```lean
+unsat trace [one_leader_up_to_6] {
+  any 6 or fewer actions
+  assert (∃ n₁ n₂, n₁ ≠ n₂ ∧ leader n₁ ∧ leader n₂)
+}
+```
+
+If no such trace exists, the named trace adds the theorem `one_leader_up_to_6`.
+Otherwise Veil reports the counterexample, shortened to the shortest one. That
+takes a few more queries, only once the claim has failed, and they trust the
+solver, since they prove nothing; `set_option
+veil.trace.findShortestCounterexample false` reports the first counterexample
+instead. (`minimal` is for `sat trace`, where it adds a theorem.)
+
+With `veil.smt.trust false`, the solver's proof of this query is reconstructed
+in Lean and the theorem is checked by the kernel, and that check grows much
+faster than the query: on the ring above, 4 steps take a few seconds, while at 6
+steps the kernel exhausts more than 10 GB. Keep the bound small there, or prove
+the property for traces of every length with an invariant
+(`#check_invariants`).
+
+`set_option trace.veil.trace.search true` shows the queries of the search.
 
 #### Checking Temporal Properties
 
