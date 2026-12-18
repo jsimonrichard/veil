@@ -64,7 +64,7 @@ def runTraceQuery (stmt : Expr) (numTransitions : Nat) : TermElabM TraceQueryAns
     let mv ← mkFreshExprMVar stmt
     let tacticError? ← try
         -- Without recovery: a failure must not be admitted with `sorry` and read as `unsat`.
-        let goals ← withOptions (veil.solver.set · .smt) <|
+        let goals ← withOptions (fun o => veil.smt.stepTheorems.set (veil.solver.set o .smt) true) <|
           Tactic.run mv.mvarId! <| Tactic.withoutRecover <|
           Tactic.evalTactic (← `(tactic| veil_bmc))
         pure <| if goals.isEmpty then none else some m!"`veil_bmc` left goals:{goals.map (m!"\n{·}")}"

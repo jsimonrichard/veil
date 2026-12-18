@@ -737,11 +737,12 @@ veil.trace.findShortestCounterexample false` reports the first counterexample
 instead. (`minimal` is for `sat trace`, where it adds a theorem.)
 
 With `veil.smt.trust false`, the solver's proof of this query is reconstructed
-in Lean and the theorem is checked by the kernel, and that check grows much
-faster than the query: on the ring above, 4 steps take a few seconds, while at 6
-steps the kernel exhausts more than 10 GB. Keep the bound small there, or prove
-the property for traces of every length with an invariant
-(`#check_invariants`).
+in Lean and the theorem is checked by the kernel. The kernel checks each step of
+the proof as a theorem of its own (`veil.smt.stepTheorems`, which Veil sets for
+these queries), which keeps memory down, but the proof still grows much faster
+than the query: on the ring above, 6 steps take about half a minute and 3 GB,
+and 7 steps several minutes and 8 GB. For larger bounds, prove the property for
+traces of every length with an invariant (`#check_invariants`).
 
 `set_option trace.veil.trace.search true` shows the queries of the search.
 
