@@ -1272,12 +1272,15 @@ def elabTraceRefute (name : Option Name) (spec : TraceSpec) (for? : Option Trace
       let steps ← segmentSteps tr spec slots
       trace[veil.trace.search] "at most {limit} steps: a trace with {totalSteps steps}"
       let st : TraceSearchState := { found := tr, steps, queries := 1 }
-      -- The shortening proves no theorem, so its unsatisfiable answers need no proof.
-      let result ← if shortest then
-          withOptions (veil.smt.trust.set · true) <| shrinkTrace mod spec caps st ct?
-        else pure { length := totalSteps steps, found := tr, steps, queries := 1 }
+      let unshortened : TraceSearchResult := { length := totalSteps steps, found := tr, steps, queries := 1 }
+      -- The shortening proves no theorem, so its unsatisfiable answers need no proof. If it fails,
+      -- the counterexample found is reported as it is, with the reason.
+      let (result, shrinkFailure?) ← if shortest then
+          try pure (← withOptions (veil.smt.trust.set · true) <| shrinkTrace mod spec caps st ct?, none)
+          catch ex => pure (unshortened, some ex.toMessageData)
+        else pure (unshortened, none)
       trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
-      return Sum.inr (result, ← recheckCommand mod none spec result.found result.steps
+      return Sum.inr (result, shrinkFailure?, ← recheckCommand mod none spec result.found result.steps
         (for?.map (·.text)), ← traceDisplay result.found false)
     | .failed reason => throwError (queryFailed spec limit reason)
   match outcome with
@@ -1287,10 +1290,13 @@ def elabTraceRefute (name : Option Name) (spec : TraceSpec) (for? : Option Trace
       addTraceTheorem n stmt proof
       declMsg := s!" ({n})"
     logInfoAt stx m!"No trace{bounds}{forDesc for?}{declMsg}."
-  | .inr (result, recheck, (traceJson, traceText)) =>
+  | .inr (result, shrinkFailure?, recheck, (traceJson, traceText)) =>
     showTraceWidget stx traceJson
     let logViolation := if veil.violationIsError.get (← getOptions) then logErrorAt stx else logInfoAt stx
-    let shortestMsg := if shortest then ", the shortest" else ""
+    let shortestMsg := match shortest, shrinkFailure? with
+      | true, none => m!", the shortest"
+      | true, some reason => m!", not shortened: {reason}"
+      | false, _ => m!""
     logViolation m!"Counterexample{stepsInSegments spec result.length}{forDesc for?}{shortestMsg}.\
       {queriesMsg segments result}\n{traceText}{recheckMsg segments recheck}"
 
