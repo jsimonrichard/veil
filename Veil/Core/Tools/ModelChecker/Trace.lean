@@ -51,6 +51,60 @@ def StepList.validFrom (sys : RelationalTransitionSystem ρ σ l) (th : ρ) (st 
   | [] => True
   | step :: steps' => sys.tr th st step.transitionLabel step.nextState ∧ validFrom sys th step.nextState steps'
 
+/-- The state a list of steps from `st` ends in. -/
+def StepList.lastFrom (st : σ) : StepList σ l → σ
+  | [] => st
+  | step :: steps => StepList.lastFrom step.nextState steps
+
+theorem StepList.validFrom_append (sys : RelationalTransitionSystem ρ σ l) (th : ρ) (st : σ)
+    (steps : StepList σ l) (step : Step σ l) :
+    StepList.validFrom sys th st (steps ++ [step]) ↔
+      StepList.validFrom sys th st steps ∧
+        sys.tr th (StepList.lastFrom st steps) step.transitionLabel step.nextState := by
+  induction steps generalizing st with
+  | nil => simp [StepList.validFrom, StepList.lastFrom]
+  | cons hd tl ih => simp [StepList.validFrom, StepList.lastFrom, ih, and_assoc]
+
+theorem StepList.lastFrom_append (st : σ) (steps : StepList σ l) (step : Step σ l) :
+    StepList.lastFrom st (steps ++ [step]) = step.nextState := by
+  induction steps generalizing st with
+  | nil => rfl
+  | cons hd tl ih => exact ih hd.nextState
+
+/-- Following a valid list of steps from a state reachable in `k` steps reaches a state in
+`k + steps.length` steps. -/
+theorem reachableIn_of_validFrom (sys : RelationalTransitionSystem ρ σ l) (th : ρ)
+    (steps : StepList σ l) {k : Nat} {s : σ} (h : sys.reachableIn th k s)
+    (hvalid : StepList.validFrom sys th s steps) :
+    sys.reachableIn th (k + steps.length) (StepList.lastFrom s steps) := by
+  induction steps generalizing k s with
+  | nil => exact h
+  | cons step steps ih =>
+    obtain ⟨htr, hrest⟩ := hvalid
+    have := ih (.step k s step.nextState h ⟨_, htr⟩) hrest
+    simpa [StepList.lastFrom, Nat.add_assoc, Nat.add_comm 1] using this
+
+/-- A state is reachable in `n` steps exactly when a valid list of `n` steps from an initial state
+ends in it. -/
+theorem reachableIn_iff_validFrom (sys : RelationalTransitionSystem ρ σ l) (th : ρ) (n : Nat)
+    (s : σ) :
+    sys.reachableIn th n s ↔
+      ∃ (s₀ : σ) (steps : StepList σ l), sys.assumptions th ∧ sys.init th s₀ ∧
+        steps.length = n ∧ StepList.validFrom sys th s₀ steps ∧ StepList.lastFrom s₀ steps = s := by
+  constructor
+  · intro h
+    induction h with
+    | init s has hinit => exact ⟨s, [], has, hinit, rfl, trivial, rfl⟩
+    | step n s s' _ hn ih =>
+      obtain ⟨s₀, steps, has, hinit, hlen, hvalid, hlast⟩ := ih
+      obtain ⟨label, htr⟩ := hn
+      refine ⟨s₀, steps ++ [⟨label, s'⟩], has, hinit, by simp [hlen], ?_, ?_⟩
+      · rw [StepList.validFrom_append]; exact ⟨hvalid, hlast ▸ htr⟩
+      · exact StepList.lastFrom_append s₀ steps _
+  · intro ⟨s₀, steps, has, hinit, hlen, hvalid, hlast⟩
+    subst hlen hlast
+    simpa using reachableIn_of_validFrom sys th steps (.init s₀ has hinit) hvalid
+
 @[inline, grind]
 def Steps.validFrom (steps : Steps σ l) (sys : RelationalTransitionSystem ρ σ l) (th : ρ) (st : σ) : Prop :=
   StepList.validFrom sys th st steps.toList
