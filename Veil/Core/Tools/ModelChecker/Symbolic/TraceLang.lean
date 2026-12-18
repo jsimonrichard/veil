@@ -17,6 +17,7 @@ public meta import ProofWidgets.Component.HtmlDisplay
 public meta import Veil.Core.UI.Widget.RefreshComponent
 public meta import Veil.Frontend.DSL.Module.Elaborators.Verification
 public meta import Veil.Util.StreamingInfo
+public meta import Veil.Core.Tools.ModelChecker.Symbolic.TraceWitness
 
 public meta section
 
@@ -403,7 +404,9 @@ def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `id
   | some proofTerm =>
     -- Generate a theorem for manual debugging
     let thmName := mkIdent vcName
-    elabCommand (← `(theorem $thmName : $assertion := $proofTerm))
+    -- Not in parallel: proofs that ask the solver for a model (`veil_trace_witness`) need the main
+    -- thread (see `Veil/Core/Tools/ModelChecker/Symbolic/TraceWitness.lean`).
+    elabCommand (← `(set_option Elab.async false in theorem $thmName : $assertion := $proofTerm))
   | none =>
     -- Use VCManager with automatic discharger
     let vcStatement ← mkTraceVCStatement mod vcName assertion

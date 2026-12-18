@@ -647,6 +647,23 @@ of asking the solver:
   the solver, trusted or reconstructed according to `veil.smt.trust`.
 - `sat trace [n] { … } by tac` states that such an execution exists:
   `∃ …, init ∧ steps ∧ assertions`. The proof gives the execution.
+  `veil_trace_witness` asks the solver for one and replays it: the theorem is
+  checked by the kernel and does not depend on the solver, whatever
+  `veil.smt.trust` says.
+
+```lean
+sat trace [leader_in_3] {
+  any 3 actions
+  assert (∃ l, leader l)
+} by veil_trace_witness
+```
+
+The witness instantiates each sort at the size the solver chose (`Fin k`), and
+builds the module's typeclass instances (such as `instantiate tot : TotalOrder
+node`) from the solver's model, proving their axioms by evaluation.
+`veil_trace_witness` needs the main thread: trace commands elaborate their
+theorems with `Elab.async false`, and a theorem written by hand needs
+`set_option Elab.async false in`.
 
 #### Checking Temporal Properties
 

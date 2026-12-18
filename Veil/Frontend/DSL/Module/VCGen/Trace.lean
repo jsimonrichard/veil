@@ -28,22 +28,37 @@ namespace Veil
 /-! ## Trace-Specific Result Processing -/
 
 /-- Process SMT outputs and build trace counterexamples on SAT.
-    Unlike the standard `overallSmtResult`, this uses `buildTraceFromModel` for trace queries. -/
+    Unlike the standard `overallSmtResult`, this uses `buildTraceFromModel` for trace queries.
+    A SAT answer whose trace cannot be read from the model is an `error` carrying the exception:
+    it is neither a trace found nor one refuted. -/
 private def overallSmtResultForTrace [Monad m] [MonadEnv m] [MonadError m] [MonadLiftT BaseIO m]
     [MonadLiftT MetaM m] (numTransitions : Nat) (isExpectedSat : Bool)
     (outputs : Array SmtOutput) : m (Option SmtResult) := do
   let mod ← getCurrentModule
-  buildSmtResult outputs (fun sat => do
-    sat.filterMapM (fun ce => return ← ce.mapM (fun ce => do
-      try
-        -- Build trace from model instead of single-step counterexample
-        let veilTrace ← buildTraceFromModel ce mod numTransitions
-        -- Convert to ModelCheckingResult-like JSON for TraceDisplayViewer
-        let structuredJson : Json ← unsafe veilTrace.toModelCheckingResultJson isExpectedSat
-        return .some { raw := ce, rawHtml := ← renderSmtModel ce, structuredJson := structuredJson }
-      catch ex =>
-        dbg_trace "Failed to build trace counterexample; exception: {← ex.toMessageData.toString}"
-        return none)))
+  let failDecode := veil.trace.debug.failDecode.get (← (getOptions : MetaM Options))
+  let mut failures : Array (Exception × Json) := #[]
+  let mut counterexamples : Array (Option AnnotatedSmtModel) := #[]
+  -- Decides between error, sat, unknown and unsat; the models are read below.
+  let result ← buildSmtResult outputs (fun sat => pure (sat.map fun _ => none))
+  let some (.sat _) := result | return result
+  let (_, sat, _, _) ← categorizeSmtOutputs outputs
+  for ce? in sat do
+    let some ce := ce? | counterexamples := counterexamples.push none; continue
+    try
+      if failDecode then
+        throwError "injected failure, veil.trace.debug.failDecode"
+      -- Build trace from model instead of single-step counterexample
+      let veilTrace ← buildTraceFromModel ce mod numTransitions
+      -- Convert to ModelCheckingResult-like JSON for TraceDisplayViewer
+      let structuredJson : Json ← unsafe veilTrace.toModelCheckingResultJson isExpectedSat
+      counterexamples := counterexamples.push
+        (some { raw := ce, rawHtml := ← renderSmtModel ce, structuredJson := structuredJson })
+    catch ex =>
+      let ex := Exception.error (← getRef) m!"the solver found a trace, but it could not be \
+        read from the model: {ex.toMessageData}"
+      failures := failures.push (ex, toJson (← ex.toMessageData.toString))
+  if !failures.isEmpty then return some (.error failures)
+  return some (.sat counterexamples)
 
 /-! ## Trace Discharger -/
 
