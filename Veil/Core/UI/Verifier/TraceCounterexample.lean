@@ -423,7 +423,8 @@ unsafe def VeilTrace.toJson (vt : VeilTrace)
 
 /-- Convert VeilTrace to a ModelCheckingResult-like JSON format for TraceDisplayViewer.
     - For `sat trace` (isExpectedSat = true): returns `result: "no_violation_found"` with the trace
-    - For `unsat trace` (isExpectedSat = false): returns `result: "found_violation"` with safety_failure -/
+    - For `unsat trace` (isExpectedSat = false): returns `result: "found_violation"` with kind
+      `counterexample`: the trace refutes the claim, which need not be a safety property -/
 unsafe def VeilTrace.toModelCheckingResultJson (vt : VeilTrace) (isExpectedSat : Bool) : MetaM Json := do
   let traceJson ← vt.toJson
 
@@ -443,13 +444,10 @@ unsafe def VeilTrace.toModelCheckingResultJson (vt : VeilTrace) (isExpectedSat :
       ("trace", traceOnly)
     ]
   else
-    -- unsat trace: found a counterexample (violation)
+    -- unsat trace: found a counterexample to the claim
     return Json.mkObj [
       ("result", Json.str "found_violation"),
-      ("violation", Json.mkObj [
-        ("kind", Json.str "safety_failure"),
-        ("violates", Json.arr #[])
-      ]),
+      ("violation", Json.mkObj [("kind", Json.str "counterexample")]),
       ("trace", traceOnly)
     ]
 

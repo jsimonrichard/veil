@@ -660,6 +660,10 @@ sat trace [leader_in_3] {
 } by veil_trace_witness
 ```
 
+The proof starts on the line of the closing `}`, or further right than the
+`trace` command on a later line. A command that starts in the trace's column,
+such as `set_option … in`, is the next command, not the trace's proof.
+
 The witness instantiates each sort at the size the solver chose (`Fin k`), and
 builds the module's typeclass instances (such as `instantiate tot : TotalOrder
 node`) from the solver's model, proving their axioms by evaluation.

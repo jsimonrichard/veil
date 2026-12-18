@@ -144,4 +144,45 @@ unsat trace [flag_stays] {
   assert (¬ flag)
 }
 
+-- A trace with no proof ends at its `}`: the `set_option … in` command after it is not read as
+-- its proof. (Neither command may be wrapped in `#guard_msgs` for this to test anything; the
+-- second logs only an info message, and fails to parse if the first takes it as a proof.)
+/-- info: No trace with at most 2 steps in `any actions`. -/
+#guard_msgs in
+set_option veil.trace.maxSteps 2 in
+unsat trace {
+  any actions
+  assert flag
+}
+set_option veil.trace.maxSteps 2 in
+unsat trace {
+  any actions
+  assert flag
+}
+
+-- A fixed-length `unsat trace` that fails reports a counterexample, not a safety
+-- violation: the claim refuted here is not a safety property.
+/--
+error: Counterexample found
+  State 0 (via init):
+    stage = 0
+    flag = false
+  State 1 (via advance):
+    stage = 1
+    flag = false
+  State 2 (via advance):
+    stage = 2
+    flag = false
+  State 3 (via set_flag):
+    stage = 2
+    flag = true
+-/
+#guard_msgs in
+unsat trace {
+  advance
+  advance
+  set_flag
+  assert flag
+}
+
 end TraceRefute

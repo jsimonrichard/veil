@@ -179,7 +179,11 @@ private def formatSimulateResult (j : Json) : MessageData :=
 
 private def formatSymbolicTraceResult (j : Json) : MessageData :=
   match formatText (j.getObjValD "result") with
-  | "found_violation" => fmtViolation j
+  | "found_violation" =>
+      -- An `unsat trace` counterexample refutes the trace claim; the caller names it.
+      if formatText ((j.getObjValD "violation").getObjValD "kind") == "counterexample" then
+        m!"{formatTrace (j.getObjValD "trace")}"
+      else fmtViolation j
   | "no_violation_found" =>
       let trace := j.getObjValD "trace"
       if trace != .null then m!"✅ Satisfying trace found\n{formatTrace trace}"
