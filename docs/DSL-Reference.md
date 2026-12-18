@@ -746,6 +746,37 @@ traces of every length with an invariant (`#check_invariants`).
 
 `set_option trace.veil.trace.search true` shows the queries of the search.
 
+##### Traces for a Concrete Theory
+
+A trace query quantifies over every instantiation and theory. `for th`, after
+the name and `minimal`, states it for one: `th : M.Theory S₁ … Sₖ` fixes the
+module's sorts to `S₁ … Sₖ` and its `immutable` components to `th`'s fields.
+Name the theory with an ordinary definition:
+
+```lean
+def cleanTh  : TimingLeak.Theory (Fin 2) := { reader := 1, owner := 0, victim := false }
+def victimTh : TimingLeak.Theory (Fin 2) := { cleanTh with victim := true }
+
+sat trace [victim_retires] minimal for victimTh {
+  any actions
+  assert (retired reader)
+}
+```
+
+The theorems are then about `victimTh` alone: `victim_retires` says a trace of
+`n` steps exists for it, and `victim_retires_minimal` that none shorter does.
+Without `for`, the minimum is over every theory the assertions allow, which can
+be smaller than the minimum for any one theory.
+
+- The sorts can be `Fin k` or an enumeration (`inductive Node | a | b`, deriving
+  `DecidableEq` and `Inhabited`, and `Veil.Enumeration` to display the states).
+- The module's typeclass instances (`instantiate …`, `DecidableEq`) are found by
+  inference for the given sorts.
+- A trace with `for` asks the solver itself and proves its own theorems, as one
+  with `any actions` does: it takes no proof, and fixed steps work too.
+- A state field whose values are in `Fin k` can make the solver slow to find a
+  trace.
+
 #### Checking Temporal Properties
 
 `#temporal_check` model checks the module's temporal properties on a finite

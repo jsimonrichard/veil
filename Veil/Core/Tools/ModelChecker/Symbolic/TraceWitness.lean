@@ -52,8 +52,10 @@ inductive TraceQueryAnswer where
 
 /-- Run `veil_bmc` on `stmt`, a statement `∀ …, ¬ conj` over `numTransitions`
 transitions as `elabTraceSpec` builds it, and read the solver's answer. The solver is SMT
-whatever `veil.solver` says: the trace comes from its model. -/
-def runTraceQuery (stmt : Expr) (numTransitions : Nat) : TermElabM TraceQueryAnswer := do
+whatever `veil.solver` says: the trace comes from its model. `concrete?` is the theory the
+statement is stated for, if any (it gives the trace's sorts and theory). -/
+def runTraceQuery (stmt : Expr) (numTransitions : Nat) (concrete? : Option ConcreteTheory := none) :
+    TermElabM TraceQueryAnswer := do
   let mod ← getCurrentModule
   let ch ← Std.CloseableChannel.new
   let name ← mkFreshUserName `traceQuery
@@ -64,7 +66,10 @@ def runTraceQuery (stmt : Expr) (numTransitions : Nat) : TermElabM TraceQueryAns
     let mv ← mkFreshExprMVar stmt
     let tacticError? ← try
         -- Without recovery: a failure must not be admitted with `sorry` and read as `unsat`.
-        let goals ← withOptions (fun o => veil.smt.stepTheorems.set (veil.solver.set o .smt) true) <|
+        -- `fmf-bound` lets cvc5 find models over the `Fin k` sorts of a concrete theory.
+        let setOpts := fun o =>
+          veil.smt.fmfBound.set (veil.smt.stepTheorems.set (veil.solver.set o .smt) true) concrete?.isSome
+        let goals ← withOptions setOpts <|
           Tactic.run mv.mvarId! <| Tactic.withoutRecover <|
           Tactic.evalTactic (← `(tactic| veil_bmc))
         pure <| if goals.isEmpty then none else some m!"`veil_bmc` left goals:{goals.map (m!"\n{·}")}"
@@ -79,7 +84,7 @@ def runTraceQuery (stmt : Expr) (numTransitions : Nat) : TermElabM TraceQueryAns
       try
         if veil.trace.debug.failDecode.get (← getOptions) then
           throwError "injected failure, veil.trace.debug.failDecode"
-        return .sat (← buildTraceFromModel model mod numTransitions)
+        return .sat (← buildTraceFromModel model mod numTransitions concrete?)
       catch ex =>
         return .failed m!"the solver found a trace, but it could not be read from the model: \
           {ex.toMessageData}"
@@ -107,6 +112,17 @@ partial def negateExists (e : Expr) : MetaM Expr := do
     withLocalDeclD n α fun x => do
       mkForallFVars #[x] (← negateExists (p.beta #[x]))
   | _ => return mkNot e
+
+/-- `∃ xs, body` for the statement `∀ xs, ¬ body`: the inverse of `negateExists`. -/
+partial def existsOfForallNot (e : Expr) : MetaM Expr := do
+  match e.consumeMData with
+  | .forallE n d b bi =>
+    withLocalDecl n bi d fun x => do
+      let body ← existsOfForallNot (b.instantiate1 x)
+      mkAppM ``Exists #[← mkLambdaFVars #[x] body]
+  | e => match_expr e with
+    | Not p => return p
+    | _ => throwError "expected a statement `∀ …, ¬ …`, found {e}"
 
 /-- The number of the state `st{i}`, if `n` names one. -/
 private def stateIndex? (n : Name) : Option Nat := do

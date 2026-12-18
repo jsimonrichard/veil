@@ -499,6 +499,91 @@ def elabTraceStatement (stmt : Term) : TermElabM Expr := do
     throwError "the statement of the trace query did not elaborate: {e}"
   return e
 
+/-! ## Concrete theories
+
+`sat trace [n] for th { … }` states the trace for `th : M.Theory S₁ … Sₖ`: the sorts are `S₁ … Sₖ`
+and the theory is `th`, where the statement without `for` quantifies over both. -/
+
+/-- `e` with its projections of structure values reduced (`fastTh.target` to `1` for
+`def fastTh := { target := 1, … }`), and nothing else: literals such as `1 : Fin 2` stay as they
+are. lean-smt cannot embed a projection of a constant whose type is `Fin k`. -/
+partial def reduceProjections (e : Expr) : MetaM Expr :=
+  Meta.transform e (post := fun e => do
+    if e.isProj then
+      if let some r ← reduceProj? e then return .visit r
+    if let .const f _ := e.getAppFn then
+      if (← getProjectionFnInfo? f).isSome then
+        if let some e' ← unfoldDefinition? e then
+          if let some r ← reduceProj? e'.headBeta then return .visit r
+    return .done e)
+
+/-- Elaborate the theory of `for th`: its sorts come from its type, `M.Theory S₁ … Sₖ`, and its value
+is unfolded to `Theory.mk …`, so that the solver sees the fields' values rather than projections of
+a constant. -/
+def elabConcreteTheory (mod : Module) (stx : Term) : TermElabM ConcreteTheory := do
+  -- The trace statement binds a value parameter like any other variable, so the solver would
+  -- choose it rather than take the theory's.
+  if mod.parameters.any (·.kind matches .userParameter) then
+    throwErrorAt stx "`for` does not support a module with value parameters (`param`) yet"
+  let theoryName := mod.name ++ theoryName
+  let th ← Term.withoutErrToSorry do
+    let th ← Term.elabTerm stx none
+    Term.synthesizeSyntheticMVarsNoPostponing
+    instantiateMVars th
+  if th.hasSorry || th.hasMVar || th.hasFVar then
+    throwErrorAt stx "the theory of `for` did not elaborate to a closed term: {th}"
+  let ty ← whnfR (← inferType th)
+  unless ty.isAppOfArity theoryName mod.sortParams.size do
+    throwErrorAt stx "the theory of `for` must have type `{theoryName}` applied to the module's \
+      {mod.sortParams.size} sorts, but it has type {ty}"
+  let value ← reduceProjections (← whnf th)
+  unless value.isAppOf (theoryName ++ `mk) do
+    throwErrorAt stx "the theory of `for` does not reduce to a structure value `{theoryName}.mk …`: \
+      {value}"
+  return { sorts := ty.getAppArgs, value }
+
+/-- `stmt`, a trace statement `∀ …, ¬ conj` over every theory, for the theory `ct`: the binders of
+the module's sorts become `ct.sorts`, those of the module's instances on them become instances
+synthesized for `ct.sorts`, and `th` becomes `ct.value`. The other binders stay. -/
+def instantiateTraceStatement (mod : Module) (ct : ConcreteTheory) (stmt : Expr) : MetaM Expr := do
+  let sortNames := mod.sortParams.map (·.1.name)
+  forallTelescope stmt fun xs body => do
+    let mut vars : Array Expr := #[]
+    let mut vals : Array Expr := #[]
+    let mut kept : Array Expr := #[]
+    let mut sortsSeen := 0
+    for x in xs do
+      let d ← x.fvarId!.getDecl
+      let ty := d.type.replaceFVars vars vals
+      if let some i := sortNames.idxOf? d.userName then
+        vars := vars.push x; vals := vals.push ct.sorts[i]!; sortsSeen := sortsSeen + 1
+      else if d.userName == `th then
+        vars := vars.push x; vals := vals.push ct.value
+      else if (← isClass? ty).isSome && !kept.any (ty.containsFVar ·.fvarId!) then
+        -- An instance on the module's sorts (`DecidableEq node`, `instantiate tot : TotalOrder node`).
+        let some inst ← synthInstance? ty
+          | throwError "no instance of {ty} for the sorts of the theory of `for`"
+        vars := vars.push x; vals := vals.push inst
+      else
+        kept := kept.push x
+    unless sortsSeen == sortNames.size do
+      throwError "bug: the trace statement binds {sortsSeen} of the module's {sortNames.size} sorts"
+    let stmt := (← mkForallFVars kept body).replaceFVars vars vals
+    if stmt.hasFVar then
+      throwError "bug: the trace statement for the theory of `for` has free variables: {stmt}"
+    return stmt
+
+/-- The statement of a trace query as `mkTraceStatement` gives it, elaborated, and with `ct?` stated
+for that theory: `∃ …, conj` when `existential`, and otherwise `∀ …, ¬ conj`. -/
+def mkTraceStatementExpr (mod : Module) (expandedSpec : TraceSpec) (existential : Bool)
+    (maxSteps? : Option Nat := none) (ct? : Option ConcreteTheory := none) :
+    TermElabM (Expr × Nat) := do
+  let (stmt, numTransitions) ← mkTraceStatement mod expandedSpec (existential && ct?.isNone) maxSteps?
+  let e ← elabTraceStatement stmt
+  let some ct := ct? | return (e, numTransitions)
+  let e ← instantiateTraceStatement mod ct e
+  return (← if existential then existsOfForallNot e else pure e, numTransitions)
+
 /-- The slots of each segment that the trace `tr` takes a step in (the others stutter), for `spec`
 unrolled to `slots`. -/
 def segmentSteps (tr : VeilTrace) (spec : TraceSpec) (slots : Array Nat) :
@@ -534,15 +619,14 @@ structure TraceSearchResult where
 `caps[j]`. Segment `j` is unrolled to `min caps[j] m` slots that are each a step or a stutter, so one
 query covers every length (`RelationalTransitionSystem.exists_paddedRun_iff`); when those slots
 could take more than `m` steps, the statement also bounds their steps by `m`. Returns the statement
-asked, `∀ …, ¬ conj`, and the slots of each segment. -/
-def askTraceBound (mod : Module) (spec : TraceSpec) (caps : Array Nat) (m : Nat) :
-    TermElabM (Expr × Array Nat × TraceQueryAnswer) := do
+asked, `∀ …, ¬ conj` (for the theory `ct?`, if given), and the slots of each segment. -/
+def askTraceBound (mod : Module) (spec : TraceSpec) (caps : Array Nat) (m : Nat)
+    (ct? : Option ConcreteTheory := none) : TermElabM (Expr × Array Nat × TraceQueryAnswer) := do
   let slots := caps.map (min · m)
   let total := slots.foldl (· + ·) 0
-  let (stmt, numTransitions) ← mkTraceStatement mod (unrollTraceSpec spec slots true) false
-    (maxSteps? := if total > m then some m else none)
-  let e ← elabTraceStatement stmt
-  return (e, slots, ← runTraceQuery e numTransitions)
+  let (e, numTransitions) ← mkTraceStatementExpr mod (unrollTraceSpec spec slots true) false
+    (maxSteps? := if total > m then some m else none) (ct? := ct?)
+  return (e, slots, ← runTraceQuery e numTransitions ct?)
 
 /-- What is known during a search: a trace, and that none has fewer than `lo` steps (`lowerBound`
 is the unsatisfiable query at `lo - 1` with its proof). -/
@@ -563,8 +647,8 @@ at `hi - 1`, is the proof that the trace is the shortest. `veil.trace.shrink` pi
 first trace has too many. With `"binary"`, the first `b` is also `hi - 1`, which settles the common
 case of a first trace that is already the shortest with one query; if that finds a shorter trace,
 `b` is halfway between `lo` and `hi` from then on. -/
-def shrinkTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (st : TraceSearchState) :
-    TermElabM TraceSearchResult := do
+def shrinkTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (st : TraceSearchState)
+    (ct? : Option ConcreteTheory := none) : TermElabM TraceSearchResult := do
   let binary ← match veil.trace.shrink.get (← getOptions) with
     | "binary" => pure true
     | "linear" => pure false
@@ -575,7 +659,7 @@ def shrinkTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (st : Trace
     let hi := totalSteps st.steps
     let bound := if halve then (st.lo + hi - 1) / 2 else hi - 1
     halve := binary
-    let (e, slots, answer) ← askTraceBound mod spec caps bound
+    let (e, slots, answer) ← askTraceBound mod spec caps bound ct?
     st := { st with queries := st.queries + 1 }
     match answer with
     | .sat tr =>
@@ -600,8 +684,8 @@ def shrinkTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (st : Trace
 shortest (`shrinkTrace`). The bound on the steps starts at `veil.trace.initialSteps` and doubles
 until a trace is found or the bound reaches the sum of the caps; an unsatisfiable answer on the way
 is a lower bound for the shrinking. -/
-def searchTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (minimal : Bool) :
-    TermElabM TraceSearchResult := do
+def searchTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (minimal : Bool)
+    (ct? : Option ConcreteTheory := none) : TermElabM TraceSearchResult := do
   let opts ← getOptions
   let limit := caps.foldl (· + ·) 0
   let mut queries := 0
@@ -611,7 +695,7 @@ def searchTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (minimal : 
   let mut k := min (veil.trace.initialSteps.get opts) limit
   let mut found : Option (VeilTrace × Array (Array Nat)) := none
   while found.isNone do
-    let (e, slots, answer) ← askTraceBound mod spec caps k
+    let (e, slots, answer) ← askTraceBound mod spec caps k ct?
     queries := queries + 1
     match answer with
     | .sat tr =>
@@ -626,12 +710,14 @@ def searchTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (minimal : 
       if k ≥ limit then
         let raise := if spec.any (· matches .anyActions) then
           "; raise `veil.trace.maxSteps` to search further" else ""
-        throwError "no trace with {boundsDesc spec (veil.trace.maxSteps.get opts)} exists{raise}"
+        let bounds := if spec.any (·.isSegment) then
+          s!" with {boundsDesc spec (veil.trace.maxSteps.get opts)}" else ""
+        throwError "no trace{bounds} exists{raise}"
       k := min (max (2 * k) 1) limit
     | .failed reason => throwError "the query for at most {k} steps failed: {reason}"
   let some (tr, steps) := found | unreachable!
   let st : TraceSearchState := { found := tr, steps, lo, lowerBound, queries, unsatAnswers }
-  let result ← if minimal then shrinkTrace mod spec caps st else
+  let result ← if minimal then shrinkTrace mod spec caps st ct? else
     pure { length := totalSteps steps, found := tr, steps, queries, unsatAnswers }
   trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
   return result
@@ -652,9 +738,9 @@ private def actionOfLabel (label : Expr) : Name :=
   | _ => `any_action
 
 /-- A `sat trace` command with the explicit steps of the trace found: `steps` has the slots of each
-segment that take a step. -/
+segment that take a step. `forText` is the source of the theory of `for`, if any. -/
 def recheckCommand (name : Option Name) (spec : TraceSpec) (tr : VeilTrace)
-    (steps : Array (Array Nat)) : CoreM String := do
+    (steps : Array (Array Nat)) (forText : Option String := none) : CoreM String := do
   let mut lines := #[]
   let mut j := 0
   for line in spec do
@@ -669,7 +755,8 @@ def recheckCommand (name : Option Name) (spec : TraceSpec) (tr : VeilTrace)
     | .anyActionOrStutter _ => pure ()
     | .assertion t => lines := lines.push s!"assert {← PrettyPrinter.ppTerm t}"
   let nameStr := match name with | some n => s!" [{n}]" | none => ""
-  return s!"sat trace{nameStr} \{\n" ++ "".intercalate (lines.toList.map (s!"  {·}\n")) ++ "}"
+  let forStr := match forText with | some t => s!" for {t}" | none => ""
+  return s!"sat trace{nameStr}{forStr} \{\n" ++ "".intercalate (lines.toList.map (s!"  {·}\n")) ++ "}"
 
 /-- The trace widget's input for `tr` without its stutters (`isExpectedSat`: a trace a `sat trace`
 asked for, otherwise a counterexample), and the trace as text. -/
@@ -684,30 +771,53 @@ def showTraceWidget (stx : Syntax) (json : Json) : CommandElabM Unit := do
   liftCoreM <| Widget.savePanelWidgetInfo (hash HtmlDisplayPanel.javascript)
     (return json% { html: $(← Server.rpcEncode html) }) stx
 
-/-- Elaborate `sat trace [name] (minimal)? { … }` with segments: search for the trace, and add the
-theorem `name` (the trace exists, with the steps found in each segment, proved by replaying it) and,
-with `minimal`, `name_minimal` (no trace has fewer steps in its segments). -/
-def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
-    CommandElabM Unit := do
+/-- The theory a trace command is stated for (`for th`): its value, and its source for messages. -/
+structure TraceFor where
+  concrete : ConcreteTheory
+  text : String
+
+/-- " with `n` steps in its segments", for a trace with segments; nothing for one without. -/
+private def stepsInSegments (spec : TraceSpec) (n : Nat) : String :=
+  if spec.any (·.isSegment) then
+    s!" with {n} {if n == 1 then "step" else "steps"} in {segmentsDesc spec}"
+  else ""
+
+/-- " for th", for a trace stated for a theory. -/
+private def forDesc (for? : Option TraceFor) : String :=
+  match for? with | some f => s!" for {f.text}" | none => ""
+
+/-- Elaborate `sat trace [name] (minimal)? (for th)? { … }` with segments, or with `for`: search for
+the trace, and add the theorem `name` (the trace exists, with the steps found in each segment,
+proved by replaying the trace found) and, with `minimal`, `name_minimal` (no trace has fewer steps
+in its segments). -/
+def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec)
+    (for? : Option TraceFor := none) : CommandElabM Unit := do
   let stx ← getRef
   let mod ← getCurrentModule
+  let ct? := for?.map (·.concrete)
   let caps := segmentCaps spec (veil.trace.maxSteps.get (← getOptions))
   let (result, existence?, recheck, (traceJson, traceText)) ← Command.runTermElabM fun _ => do
-    let mut result ← searchTrace mod spec caps minimal
+    let mut result ← searchTrace mod spec caps minimal ct?
     -- The search asks SMT, which gives the traces. The theorem follows `veil.solver`.
     if let some (stmt, proof) := result.minimality then
       let proof ← reproveWithSolver stmt proof m!"no trace has fewer than {result.length} \
         {if result.length == 1 then "step" else "steps"} in {segmentsDesc spec}"
       result := { result with minimality := some (stmt, proof) }
+    -- The existence theorem: the trace found, without its stutters, replayed. The kernel checks
+    -- the replay, so the theorem does not depend on the solver.
     let existence? ← name.mapM fun _ => do
       let counts := result.steps.map (·.size)
-      return (← mkTraceStatement mod (unrollTraceSpec spec counts false) true).1
-    let recheck ← recheckCommand name spec result.found result.steps
+      let (stmt, _) ← mkTraceStatementExpr mod (unrollTraceSpec spec counts false) true (ct? := ct?)
+      let tr ← result.found.withoutStutters
+      let mv ← mkFreshExprMVar stmt
+      let goals ← Tactic.run mv.mvarId! (replayTrace mod tr mv.mvarId!)
+      unless goals.isEmpty do throwError "bug: replaying the trace left goals"
+      return (stmt, ← instantiateMVars mv)
+    let recheck ← recheckCommand name spec result.found result.steps (for?.map (·.text))
     return (result, existence?, recheck, ← traceDisplay result.found true)
-  if let (some n, some stmt) := (name, existence?) then
-    -- Not in parallel: `veil_trace_witness` needs the main thread.
-    elabCommand (← `(set_option Elab.async false in
-      theorem $(mkIdent n) : $stmt := by veil_trace_witness))
+  if let (some n, some (stmt, proof)) := (name, existence?) then
+    liftCoreM <| addDecl <| .thmDecl
+      { name := (← getCurrNamespace) ++ n, levelParams := [], «type» := stmt, value := proof }
   let mut minimalityMsg := ""
   if minimal then
     match name, result.minimality with
@@ -718,30 +828,32 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec) :
       minimalityMsg := s!", and none shorter ({n.appendAfter "_minimal"})"
     | none, some _ => minimalityMsg := ", and none shorter"
     | _, none => minimalityMsg := ", the least possible"
-  let stepsWord := if result.length == 1 then "step" else "steps"
   showTraceWidget stx traceJson
-  logInfoAt stx m!"Found a trace with {result.length} {stepsWord} in {segmentsDesc spec}\
-    {minimalityMsg}. Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
+  logInfoAt stx m!"Found a trace{stepsInSegments spec result.length}{forDesc for?}{minimalityMsg}\
+    . Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
     {traceText}\nRe-check with:\n{recheck}"
 
-/-- Elaborate `unsat trace [name] { … }` with segments: one query unrolls each segment to its cap in
-slots, each a step or a stutter, so it covers every length within the caps. Unsatisfiable: add the
-theorem `name`, that no such trace exists. Satisfiable: report the counterexample, shortened to the
-shortest with `veil.trace.findShortestCounterexample`. -/
-def elabTraceRefute (name : Option Name) (spec : TraceSpec) : CommandElabM Unit := do
+/-- Elaborate `unsat trace [name] (for th)? { … }` with segments, or with `for`: one query unrolls each
+segment to its cap in slots, each a step or a stutter, so it covers every length within the caps.
+Unsatisfiable: add the theorem `name`, that no such trace exists. Satisfiable: report the
+counterexample, shortened to the shortest with `veil.trace.findShortestCounterexample`. -/
+def elabTraceRefute (name : Option Name) (spec : TraceSpec) (for? : Option TraceFor := none) :
+    CommandElabM Unit := do
   let stx ← getRef
   let mod ← getCurrentModule
+  let ct? := for?.map (·.concrete)
   let maxSteps := veil.trace.maxSteps.get (← getOptions)
-  let shortest := veil.trace.findShortestCounterexample.get (← getOptions)
+  let segments := spec.any (·.isSegment)
+  let shortest := segments && veil.trace.findShortestCounterexample.get (← getOptions)
   let caps := segmentCaps spec maxSteps
   let limit := caps.foldl (· + ·) 0
-  let bounds := boundsDesc spec maxSteps
+  let bounds := if segments then s!" with {boundsDesc spec maxSteps}" else ""
   let outcome ← Command.runTermElabM fun _ => do
-    let (stmt, slots, answer) ← askTraceBound mod spec caps limit
+    let (stmt, slots, answer) ← askTraceBound mod spec caps limit ct?
     match answer with
     | .unsat proof =>
       trace[veil.trace.search] "at most {limit} steps: no trace"
-      let proof ← reproveWithSolver stmt proof m!"no trace with {bounds} exists"
+      let proof ← reproveWithSolver stmt proof m!"no trace{bounds} exists"
       return Sum.inl (stmt, proof)
     | .sat tr =>
       let steps ← segmentSteps tr spec slots
@@ -749,11 +861,11 @@ def elabTraceRefute (name : Option Name) (spec : TraceSpec) : CommandElabM Unit 
       let st : TraceSearchState := { found := tr, steps, queries := 1 }
       -- The shortening proves no theorem, so its unsatisfiable answers need no proof.
       let result ← if shortest then
-          withOptions (veil.smt.trust.set · true) <| shrinkTrace mod spec caps st
+          withOptions (veil.smt.trust.set · true) <| shrinkTrace mod spec caps st ct?
         else pure { length := totalSteps steps, found := tr, steps, queries := 1 }
       trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
-      return Sum.inr (result, ← recheckCommand none spec result.found result.steps,
-        ← traceDisplay result.found false)
+      return Sum.inr (result, ← recheckCommand none spec result.found result.steps
+        (for?.map (·.text)), ← traceDisplay result.found false)
     | .failed reason => throwError "the query for at most {limit} steps failed: {reason}"
   match outcome with
   | .inl (stmt, proof) =>
@@ -762,21 +874,20 @@ def elabTraceRefute (name : Option Name) (spec : TraceSpec) : CommandElabM Unit 
       liftCoreM <| addDecl <| .thmDecl
         { name := (← getCurrNamespace) ++ n, levelParams := [], «type» := stmt, value := proof }
       declMsg := s!" ({n})"
-    logInfoAt stx m!"No trace with {bounds}{declMsg}."
+    logInfoAt stx m!"No trace{bounds}{forDesc for?}{declMsg}."
   | .inr (result, recheck, (traceJson, traceText)) =>
     showTraceWidget stx traceJson
     let logViolation := if veil.violationIsError.get (← getOptions) then logErrorAt stx else logInfoAt stx
-    let stepsWord := if result.length == 1 then "step" else "steps"
     let shortestMsg := if shortest then ", the shortest" else ""
-    logViolation m!"Counterexample with {result.length} {stepsWord} in {segmentsDesc spec}\
-      {shortestMsg}. Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
+    logViolation m!"Counterexample{stepsInSegments spec result.length}{forDesc for?}{shortestMsg}. \
+      Solver queries: {result.queries}, unsatisfiable: {result.unsatAnswers}.\n\
       {traceText}\nRe-check with:\n{recheck}"
 
 /-- Elaborate the trace command at the current ref. Its widget shows the result while the solver
 runs, through `withStreamingInfo`, so the elaborator that calls this is `@[incremental]`. -/
 def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `ident))
-    (minimal : Bool) (spec : TSyntax `Veil.traceSpec) (pf : Option (TSyntax `term)) :
-    CommandElabM Unit := do
+    (minimal : Bool) (forTheory : Option Term) (spec : TSyntax `Veil.traceSpec)
+    (pf : Option (TSyntax `term)) : CommandElabM Unit := do
   let stx ← getRef
   withStreamingInfo stx do
   let mod ← getCurrentModule (errMsg := "trace commands can only be used inside a Veil module")
@@ -789,14 +900,21 @@ def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `id
   if minimal && !isExpectedSat then
     throwError "`minimal` applies to `sat trace`; a failing `unsat trace` reports the shortest \
       counterexample unless `veil.trace.findShortestCounterexample` is false"
-  if parsedSpec.any (·.isSegment) then
+  -- `for th`: the trace is stated for that theory. Such a trace, like one with segments, asks the
+  -- solver itself and proves its own theorems.
+  let for? ← forTheory.mapM fun t => do
+    let concrete ← Command.runTermElabM fun _ => elabConcreteTheory mod t
+    return { concrete, text := (← liftCoreM <| PrettyPrinter.ppTerm t).pretty : TraceFor }
+  if parsedSpec.any (·.isSegment) || for?.isSome then
     if pf.isSome then
-      throwError "a trace with `any actions` or `any n or fewer actions` proves its own \
+      throwError "a trace with `any actions`, `any n or fewer actions` or `for` proves its own \
         theorems; remove the proof"
+    if minimal && !parsedSpec.any (·.isSegment) then
+      throwError "`minimal` needs an `any actions` or `any n or fewer actions` line"
     if isExpectedSat then
-      return ← elabTraceSearch (name.map (·.getId)) minimal parsedSpec
+      return ← elabTraceSearch (name.map (·.getId)) minimal parsedSpec for?
     else
-      return ← elabTraceRefute (name.map (·.getId)) parsedSpec
+      return ← elabTraceRefute (name.map (·.getId)) parsedSpec for?
   if minimal then throwError "`minimal` needs an `any actions` or `any n or fewer actions` line"
 
   -- Build the trace specification
@@ -841,7 +959,9 @@ def elabTraceSpec (r : TSyntax `expected_smt_result) (name : Option (TSyntax `id
 
 
 @[incremental] elab_rules : command
-  | `(command| $r:expected_smt_result trace $[[ $name ]]? $[$m:traceMinimal]? { $spec:traceSpec } $[$pf:term]?) =>
-    elabTraceSpec r name m.isSome spec pf
+  | `(command| $r:expected_smt_result trace $[[ $name ]]? $[$m:traceMinimal]? $[$f:traceFor]?
+      { $spec:traceSpec } $[$pf:term]?) =>
+    -- `traceFor` is `" for " term:max`.
+    elabTraceSpec r name m.isSome (f.map (⟨·.raw[1]⟩)) spec pf
 
 end Veil

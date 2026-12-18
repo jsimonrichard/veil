@@ -154,6 +154,13 @@ register_option veil.smt.trust : Bool := {
   If false, `veil_smt` asks the SMT backend to reconstruct Lean proofs."
 }
 
+register_option veil.smt.fmfBound : Bool := {
+  defValue := false
+  descr := "Whether cvc5 does finite model finding for bounded integer quantifiers (`fmf-bound`), \
+  which lean-smt makes of `∀ x : Fin k`. Without it, a satisfiable query over a `Fin k` sort comes \
+  back unknown. Trace queries for a concrete theory set it; elsewhere it can slow the solver down."
+}
+
 register_option veil.smt.stepTheorems : Bool := {
   defValue := false
   descr := "When `veil.smt.trust` is false, whether each step of the reconstructed proof becomes \

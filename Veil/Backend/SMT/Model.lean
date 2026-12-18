@@ -116,6 +116,7 @@ private def convertEnumToSmt? (enumExpr enumType smtType : Expr)
   SMT models may convert types during embedding:
   - `Bool` → `Prop`
   - `Nat` → `Int`
+  - `Fin n` → `Int`
 
   This function adapts the SMT expression back to the expected type by inserting
   appropriate conversions for both arguments and return types.
@@ -152,6 +153,9 @@ def adaptSmtExprType (smtExpr : Expr) (expectedType : Expr)
         -- Nat → Int: convert via `Int.ofNat`
         else if argTy.isNat && smtArgTy.isInt then
           Meta.mkAppM ``Int.ofNat #[arg]
+        -- Fin n → Int: likewise, via its value
+        else if argTy.isAppOfArity ``Fin 1 && smtArgTy.isInt then
+          Meta.mkAppM ``Int.ofNat #[← Meta.mkAppM ``Fin.val #[arg]]
         -- Enum concrete type → SMT sort (typically `Fin n`)
         else if let some converted ← convertEnumToSmt? arg argTy smtArgTy enumAdapts then
           pure converted
@@ -168,6 +172,9 @@ def adaptSmtExprType (smtExpr : Expr) (expectedType : Expr)
       -- should always return valid non-negative values for Nat-typed results)
       else if expectedRetTy.isNat && smtRetTy.isInt then
         Meta.mkAppM ``Int.toNat #[app]
+      -- Int → Fin n: likewise (the query bounds the value by `n`)
+      else if expectedRetTy.isAppOfArity ``Fin 1 && smtRetTy.isInt then
+        Meta.mkAppOptM ``Fin.ofNat #[expectedRetTy.appArg!, none, ← Meta.mkAppM ``Int.toNat #[app]]
       -- SMT sort (typically `Fin n`) → enum concrete type
       else if let some converted ← convertSmtToEnum? app smtRetTy expectedRetTy enumAdapts then
         pure converted
