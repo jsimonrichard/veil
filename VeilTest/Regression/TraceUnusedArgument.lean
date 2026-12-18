@@ -35,7 +35,7 @@ action mark (n : node) {
 #gen_spec
 
 /--
-info: ✅ Satisfying trace found
+info: Found a trace.
   Instantiation:
     node = Fin 1
   State 0 (via init):

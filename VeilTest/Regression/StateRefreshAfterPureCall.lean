@@ -80,7 +80,7 @@ The following set of actions must preserve the invariant and successfully termin
 -- The correct outcome (`x ∧ y`) is reachable after the previously-buggy action;
 -- the trace shows the corrected post-state `x = true, y = true`.
 /--
-info: ✅ Satisfying trace found
+info: Found a trace.
   State 0 (via init):
     x = false
     y = false
@@ -95,7 +95,7 @@ sat trace {
 }
 
 -- The stale outcome (`x ∧ ¬y`) is NOT reachable anymore.
-/-- error: No satisfying trace exists -/
+/-- error: no trace exists -/
 #guard_msgs(error, drop info, drop warning) in
 sat trace {
   pure_call_then_read

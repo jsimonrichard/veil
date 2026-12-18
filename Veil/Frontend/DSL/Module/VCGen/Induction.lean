@@ -264,7 +264,7 @@ def Module.generateDoesNotThrowVCs (mod : Module) : CommandElabM Unit := do
 /-- WP clauses try framing first. TR clauses go directly to the TR solver. -/
 private def addInvariantDischargers (mgr : VCManager VCMetadata SmtResult) (id : VCId)
     (vc : VCData VCMetadata) (frame : FrameDischarger) : CommandElabM (VCManager VCMetadata SmtResult) := do
-  let .induction info := vc.metadata | throwError "expected an induction VC"
+  let .induction info := vc.metadata
   match info.style with
   | .wp =>
     let mgr ← if veil.frame.get (← getOptions) then

@@ -237,7 +237,7 @@ private def FrameDischarger.clauseGoal? (self : FrameDischarger) (clause : Name)
 decline before goal elaboration. A successful worker returns a kernel-checked proof. -/
 def FrameDischarger.proveInvariant (self : FrameDischarger) (vc : VCData VCMetadata) : TermElabM Witness := do
   let .action act false := self.proc | throwError "expected an ordinary action"
-  let .induction info := vc.metadata | throwError "expected an invariant VC"
+  let .induction info := vc.metadata
   unless info.style == .wp && info.action == act do throwError "expected this action's WP"
   let clause := (← getCurrNamespace) ++ info.property
   let some target ← self.clauseGoal? clause vc.toVCStatement | throwError "expected a pre-state invariant clause"

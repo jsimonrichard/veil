@@ -44,9 +44,7 @@ unsat trace [stage_below_3] {
 }
 
 /--
-info: TraceRefute.stage_below_3 (ActionTag : Type) (__veil_tag : ActionTag_EnumClass ActionTag)
-  (_tr1_tag _tr2_tag _tr3_tag _tr4_tag : ActionTag) (_tr1_stutter _tr2_stutter _tr3_stutter _tr4_stutter : Bool)
-  (th : Theory) (st0 st1 st2 st3 st4 : State FieldAbstractType) : ¬((⋯ ∧ ⋯) ∧ ⋯ ∧ ⋯)
+info: TraceRefute.stage_below_3 (th : Theory) (k : Nat) : k ≤ 4 → ∀ (st1 : State FieldAbstractType), ¬⋯
 -/
 #guard_msgs in
 set_option pp.deepTerms false in
@@ -163,7 +161,7 @@ unsat trace {
 -- A fixed-length `unsat trace` that fails reports a counterexample, not a safety
 -- violation: the claim refuted here is not a safety property.
 /--
-error: Counterexample found
+error: Counterexample.
   State 0 (via init):
     stage = 0
     flag = false

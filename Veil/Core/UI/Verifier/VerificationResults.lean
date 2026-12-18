@@ -321,7 +321,7 @@ def formatVerificationResults [Monad m] [MonadOptions m](results : VerificationR
   let includeCounterexamples := veil.printCounterexamples.get (← getOptions)
   let vcs := results.vcs.filter fun vc =>
     vc.metadata.isInduction && !vc.isDormant && vc.alternativeFor.isNone
-  let getAction := fun vc => match vc.metadata with | .induction m => m.action | _ => .anonymous
+  let getAction := fun vc => match vc.metadata with | .induction m => m.action
   let initVCs := vcs.filter (getAction · == `initializer)
   let actionGroups := vcs.filter (getAction · != `initializer) |>.foldl (init := Std.HashMap.emptyWithCapacity) fun acc vc =>
     acc.insert (getAction vc) (acc.getD (getAction vc) #[] |>.push vc)
@@ -332,7 +332,7 @@ def formatVerificationResults [Monad m] [MonadOptions m](results : VerificationR
   unless initVCs.isEmpty do
     msg := msg ++ m!"Initialization must establish the invariant:\n"
     for vc in initVCs do
-      let .induction m := vc.metadata | continue
+      let .induction m := vc.metadata
       let status := effectiveStatus vc results.vcs
       msg := msg ++ m!"  {m.property} ... {statusEmoji status}\n"
       if includeCounterexamples && status == some .disproven then
@@ -345,7 +345,7 @@ def formatVerificationResults [Monad m] [MonadOptions m](results : VerificationR
     for (actionName, vcs) in actionGroups.toArray do
       msg := msg ++ m!"  {actionName}\n"
       for vc in vcs do
-        let .induction m := vc.metadata | continue
+        let .induction m := vc.metadata
         let status := effectiveStatus vc results.vcs
         msg := msg ++ m!"    {m.property} ... {statusEmoji status}\n"
         if includeCounterexamples && status == some .disproven then

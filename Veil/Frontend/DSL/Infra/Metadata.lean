@@ -149,65 +149,24 @@ instance : FromJson InductionVCMetadata where
       stmtDerivedFrom := ∅
     }
 
-/-! ## Trace VC Metadata -/
-
-/-- Metadata for trace verification conditions (symbolic model checking). -/
-structure TraceVCMetadata where
-  /-- Whether SAT is the expected result (true for `sat trace`, false for `unsat trace`). -/
-  isExpectedSat : Bool
-  /-- Number of transitions in the trace. -/
-  numTransitions : Nat
-  /-- Optional user-provided trace name. -/
-  traceName : Option Name := none
-  /-- What the trace is supposed to check. Used to disambiguate between
-  multiple trace VCs with the same name. -/
-  assertion : Option Term := none
-deriving Inhabited, BEq
-
-instance : ToString TraceVCMetadata where
-  toString m :=
-    let kind := if m.isExpectedSat then "sat" else "unsat"
-    match m.traceName with
-    | some n => s!"({kind} trace [{n}], {m.numTransitions} transitions)"
-    | none => s!"({kind} trace, {m.numTransitions} transitions)"
-
-instance : ToJson TraceVCMetadata where
-  toJson m :=
-    Json.mkObj [
-      ("isExpectedSat", toJson m.isExpectedSat),
-      ("numTransitions", toJson m.numTransitions),
-      ("traceName", toJson m.traceName),
-    ]
-
-instance : FromJson TraceVCMetadata where
-  fromJson? json := do
-    let isExpectedSat ← json.getObjValAs? Bool "isExpectedSat"
-    let numTransitions ← json.getObjValAs? Nat "numTransitions"
-    let traceName ← json.getObjValAs? (Option Name) "traceName"
-    pure { isExpectedSat, numTransitions, traceName }
-
 /-! ## Unified VC Metadata -/
 
 /-- Unified VC metadata type for VCManager.
 
-This is a sum type that represents either an induction VC (for invariant
-preservation checking) or a trace VC (for symbolic model checking). -/
+Today every VC is an induction VC (invariant preservation checking). Trace queries are not VCs:
+they are solved by the trace commands themselves. -/
 inductive VCMetadata where
   /-- Induction VC for invariant preservation checking. -/
   | induction : InductionVCMetadata → VCMetadata
-  /-- Trace VC for symbolic model checking. -/
-  | trace : TraceVCMetadata → VCMetadata
 deriving Inhabited, BEq
 
 instance : ToString VCMetadata where
   toString
   | .induction m => toString m
-  | .trace m => toString m
 
 instance : ToJson VCMetadata where
   toJson
   | .induction m => Json.mkObj [("type", "induction"), ("data", toJson m)]
-  | .trace m => Json.mkObj [("type", "trace"), ("data", toJson m)]
 
 instance : FromJson VCMetadata where
   fromJson? json := do
@@ -215,43 +174,28 @@ instance : FromJson VCMetadata where
     let data ← json.getObjVal? "data"
     match type with
     | "induction" => return .induction (← FromJson.fromJson? data)
-    | "trace" => return .trace (← FromJson.fromJson? data)
     | _ => .error s!"Unknown VCMetadata type: {type}"
 
 /-! ## Helper Accessors -/
 
-/-- Get the action name for display purposes. Returns `none` for trace VCs. -/
+/-- Get the action name for display purposes. -/
 def VCMetadata.actionName? : VCMetadata → Option Name
   | .induction m => some m.action
-  | .trace _ => none
 
-/-- Get the property name for display purposes. Returns trace name for trace VCs. -/
+/-- Get the property name for display purposes. -/
 def VCMetadata.propertyName? : VCMetadata → Option Name
   | .induction m => some m.property
-  | .trace m => m.traceName
 
 /-- Get a display name for the VC. -/
 def VCMetadata.displayName : VCMetadata → String
   | .induction m => s!"{m.action}.{m.property}"
-  | .trace m =>
-    let kind := if m.isExpectedSat then "sat" else "unsat"
-    match m.traceName with
-    | some n => s!"{kind} trace [{n}]"
-    | none => s!"{kind} trace"
 
 /-- Get the kind string for display purposes. -/
 def VCMetadata.kindString : VCMetadata → String
   | .induction m => toString m.kind
-  | .trace _ => "trace"
 
 /-- Check if this is an induction VC. -/
 def VCMetadata.isInduction : VCMetadata → Bool
   | .induction _ => true
-  | .trace _ => false
-
-/-- Check if this is a trace VC. -/
-def VCMetadata.isTrace : VCMetadata → Bool
-  | .induction _ => false
-  | .trace _ => true
 
 end Veil

@@ -639,25 +639,40 @@ Note that checking time grows exponentially with the trace length.
 
 ##### Trace Theorems
 
-A named trace followed by `by` and a proof adds a theorem of that name instead
-of asking the solver:
+A named trace adds a theorem of that name:
 
-- `unsat trace [n] { … } by veil_bmc` states that no execution of the given
-  shape exists: `∀ …, ¬ (init ∧ steps ∧ assertions)`. `veil_bmc` proves it with
-  the solver `veil.solver` names: SMT by default, trusted or reconstructed
-  according to `veil.smt.trust`; `grind`, which needs no trust; or
-  `grind+smt`, which tries `grind` first.
-- `sat trace [n] { … } by tac` states that such an execution exists:
-  `∃ …, init ∧ steps ∧ assertions`. The proof gives the execution.
-  `veil_trace_witness` asks the solver for one and replays it: the theorem is
-  checked by the kernel and does not depend on the solver, whatever
-  `veil.smt.trust` says.
+- `unsat trace [n] { … }` states that no execution of the given shape exists:
+  `∀ …, ¬ (init ∧ steps ∧ assertions)`, with the steps stated over the
+  module's transition system (see the list under "Traces of Unknown Length").
+  It is proved with the solver
+  `veil.solver` names: SMT by default, trusted or reconstructed according to
+  `veil.smt.trust`; `grind`, which needs no trust; or `grind+smt`, which tries
+  `grind` first.
+- `sat trace [n] { … }` states that such an execution exists:
+  `∃ …, init ∧ steps ∧ assertions`. It is proved by replaying the trace the
+  solver found: the theorem is checked by the kernel and does not depend on the
+  solver, whatever `veil.smt.trust` says.
+
+A named trace is solved before the next command, which may use its theorem. An
+unnamed trace adds no theorem: it is solved in the background while the
+commands after it are elaborated, and reports its result when done.
+
+A trace whose steps are all written out can instead be given its proof with
+`by`. Its theorem then has the statement of the solver's query: each step has a
+tag for the action it takes (`_tr1_tag = …`) and the arguments of the actions
+as variables (`_tr1_arg0_n`), and an `any action` step is a disjunction over the
+actions. `veil_bmc` and `veil_trace_witness` prove the two kinds of statement:
 
 ```lean
 sat trace [leader_in_3] {
   any 3 actions
   assert (∃ l, leader l)
 } by veil_trace_witness
+
+unsat trace [no_two_leaders_in_3] {
+  any 3 actions
+  assert (∃ n₁ n₂, n₁ ≠ n₂ ∧ leader n₁ ∧ leader n₂)
+} by veil_bmc
 ```
 
 The proof starts on the line of the closing `}`, or further right than the
@@ -713,9 +728,35 @@ since traces are read from its models; with another `veil.solver` (such as
 the trace's states and actions, and a `sat trace` with the steps it found. The trace
 widget in the infoview shows the same trace. Both leave out the stutters.
 
+The theorems are stated over the module's step-counted reachability, line by
+line of the trace, and not over the slots of the queries. With `sys` the
+module's `relationalTransitionSystem`, a shortest trace of 3 steps gives
+
+```lean
+leader_elected : ∃ … th st1, sys.reachableIn th 3 st1 ∧ (∃ l, leader l) -- at st1
+leader_elected_minimal :
+  ∀ … th (k : Nat), k < 3 → ∀ st1, ¬ (sys.reachableIn th k st1 ∧ (∃ l, leader l))
+```
+
+where `…` are the module's sorts and typeclass instances. Each line of the
+trace becomes one conjunct:
+
+- an `any` line that starts the trace: `sys.reachableIn th k st`; a later one:
+  `sys.stepsIn th st k st'`, a path of `k` steps between two states;
+- `any action`: `sys.next th st st'`; `any n actions`: `sys.stepsIn th st n st'`;
+- an action `a`: `∃ args, sys.tr th st (Label.a args) st'`;
+- `assert P`: `P` in the current state, and, when no `any` line starts the
+  trace, `sys.assumptions th ∧ sys.init th st0` first.
+
+The minimality theorem bounds the steps of all `any` lines together
+(`k₁ + k₂ < n`), and each line by its own bound when the total does not imply
+it. The theorem of an `unsat trace` has the hypothesis `kᵢ ≤ capᵢ` for each
+line. A trace without `any` lines is stated the same way, with no `k`s; only a
+trace given its proof with `by` keeps the statement of the query.
+
 The minimum is over every instantiation of the module (sort sizes, theory and
 typeclass instances) that the trace's assertions allow. To get the minimum for
-one particular configuration, pin it down with assertions on the initial state.
+one particular configuration, state the trace `for` it (see below).
 
 In an `unsat trace`, each of these lines means every length within its bound,
 all checked by a single query. Prefer `any n or fewer actions`, which states the
@@ -763,8 +804,13 @@ sat trace [victim_retires] minimal for victimTh {
 }
 ```
 
-The theorems are then about `victimTh` alone: `victim_retires` says a trace of
-`n` steps exists for it, and `victim_retires_minimal` that none shorter does.
+The theorems are then about `victimTh` alone, with no sort or theory quantified:
+
+```lean
+victim_retires : ∃ st1, sys.reachableIn victimTh 4 st1 ∧ retired reader -- at st1
+victim_retires_minimal :
+  ∀ (k : Nat), k < 4 → ∀ st1, ¬ (sys.reachableIn victimTh k st1 ∧ retired reader)
+```
 Without `for`, the minimum is over every theory the assertions allow, which can
 be smaller than the minimum for any one theory.
 

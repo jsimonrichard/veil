@@ -224,29 +224,17 @@ sat trace [stage_three] minimal {
 }
 
 /--
-info: TraceSearchDetour.stage_three_minimal (ActionTag : Type) (__veil_tag : ActionTag_EnumClass ActionTag)
-  (_tr1_tag _tr2_tag : ActionTag) (_tr1_stutter _tr2_stutter : Bool) (th : Theory)
-  (st0 st1 st2 : State FieldAbstractType) :
-  ¬((relationalTransitionSystem.assumptions th ∧ relationalTransitionSystem.init th st0) ∧
-      (_tr1_stutter = true ∧ st1 = st0 ∨
-          _tr1_stutter = false ∧
-            (_tr1_tag = ActionTag_EnumClass.advance ∧
-                relationalTransitionSystem.tr th st0 (veil_term% Label.advance) st1 ∨
-              _tr1_tag = ActionTag_EnumClass.idle ∧ relationalTransitionSystem.tr th st0 (veil_term% Label.idle) st1)) ∧
-        (_tr2_stutter = true ∧ st2 = st1 ∨
-            _tr2_stutter = false ∧
-              (_tr2_tag = ActionTag_EnumClass.advance ∧
-                  relationalTransitionSystem.tr th st1 (veil_term% Label.advance) st2 ∨
-                _tr2_tag = ActionTag_EnumClass.idle ∧
-                  relationalTransitionSystem.tr th st1 (veil_term% Label.idle) st2)) ∧
-          (_tr1_stutter = true → _tr2_stutter = true) ∧
-            (fun th st =>
-                Theory.casesOn (readFrom th)
-                  (State.casesOn (getFrom st) fun stage_conc =>
-                    let stage := FieldRepresentation.get stage_conc;
-                    let χ := FieldAbstractType;
-                    stage = 3))
-              th st2)
+info: TraceSearchDetour.stage_three_minimal (th : Theory) (k : Nat) :
+  k < 3 →
+    ∀ (st1 : State FieldAbstractType),
+      ¬(relationalTransitionSystem.reachableIn th k st1 ∧
+          (fun th st =>
+              Theory.casesOn (readFrom th)
+                (State.casesOn (getFrom st) fun stage_conc =>
+                  let stage := FieldRepresentation.get stage_conc;
+                  let χ := FieldAbstractType;
+                  stage = 3))
+            th st1)
 -/
 #guard_msgs in
 #check stage_three_minimal

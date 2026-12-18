@@ -13,7 +13,7 @@ namespace Veil
 def logDoesNotThrowWarnings (results : VerificationResults VCMetadata SmtResult) : CommandElabM Unit := do
   let actx := (← globalEnv.get).assertions
   for vc in results.vcs do
-    let .induction m := vc.metadata | continue  -- Only induction VCs have doesNotThrow
+    let .induction m := vc.metadata
     if m.property != `doesNotThrow then continue
     for d in vc.timing.dischargers do
       let .some (.disproven (.some (.sat ces)) _) := d.result | continue
