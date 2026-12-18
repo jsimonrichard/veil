@@ -1111,14 +1111,22 @@ def searchTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (minimal : 
   trace[veil.trace.search] "{result.queries} queries, {result.unsatAnswers} unsatisfiable"
   return result
 
-/-- Prove `stmt` again with `veil.solver`, when it names a solver other than SMT (which gave `proof`):
-with `grind`, for example, the theorem needs no trust in SMT. `what` describes the statement. -/
-def reproveWithSolver (stmt proof : Expr) (what : MessageData) : TermElabM Expr := do
+/-- Prove `stmt` as `veil.solver` and `veil.smt.trust` ask. `proof?` is a proof of `stmt` from SMT
+under those settings, if the caller has one: it is used when `veil.solver` is SMT. Otherwise
+`veil_bmc` proves `stmt` again with `veil.solver` (with `grind`, for example, the theorem needs no
+trust in SMT). `what` describes the statement. -/
+def proveAsConfigured (stmt : Expr) (proof? : Option Expr) (what : MessageData) : TermElabM Expr := do
   let solver := veil.solver.get (← getOptions)
-  if solver matches .smt then return proof
+  if let some proof := proof? then
+    if solver matches .smt then return proof
   try proveByBmc stmt
   catch ex => throwError "{what}, but `veil_bmc` with `veil.solver` {solver} could not prove it: \
     {ex.toMessageData}"
+
+/-- Add the theorem `name` (in the current namespace) with statement `stmt` and proof `proof`. -/
+private def addTraceTheorem (name : Name) (stmt proof : Expr) : CommandElabM Unit := do
+  liftCoreM <| addDecl <| .thmDecl
+    { name := (← getCurrNamespace) ++ name, levelParams := [], «type» := stmt, value := proof }
 
 /-- A `sat trace` command with the explicit steps of the trace found: `steps` has the slots of each
 segment that take a step. `forText` is the source of the theory of `for`, if any. -/
@@ -1191,10 +1199,13 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec)
   let caps := segmentCaps spec (veil.trace.maxSteps.get (← getOptions))
   let segments := spec.any (·.isSegment)
   let (result, existence?, recheck, (traceJson, traceText)) ← Command.runTermElabM fun _ => do
-    let mut result ← searchTrace mod spec caps minimal ct?
-    -- The search asks SMT, which gives the traces. The theorem follows `veil.solver`.
+    -- The search's answers are not theorems, so it trusts the solver; the minimality theorem, the
+    -- answer of one of its queries, is then proved once as `veil.solver` and `veil.smt.trust` ask.
+    let mut result ← withOptions (veil.smt.trust.set · true) <| searchTrace mod spec caps minimal ct?
     if let some (stmt, proof) := result.minimality then
-      let proof ← reproveWithSolver stmt proof m!"no trace has fewer than {result.length} \
+      let trustSmt := veil.smt.trust.get (← getOptions)
+      let proof ← proveAsConfigured stmt (if trustSmt then some proof else none)
+        m!"no trace has fewer than {result.length} \
         {if result.length == 1 then "step" else "steps"} in {segmentsDesc spec}"
       result := { result with minimality := some (stmt, proof) }
       -- The theorem is stated over reachability (the query that proved it is at one step fewer).
@@ -1221,15 +1232,12 @@ def elabTraceSearch (name : Option Name) (minimal : Bool) (spec : TraceSpec)
     let recheck ← recheckCommand mod name spec result.found result.steps (for?.map (·.text))
     return (result, existence?, recheck, ← traceDisplay result.found true)
   if let (some n, some (stmt, proof)) := (name, existence?) then
-    liftCoreM <| addDecl <| .thmDecl
-      { name := (← getCurrNamespace) ++ n, levelParams := [], «type» := stmt, value := proof }
+    addTraceTheorem n stmt proof
   let mut minimalityMsg := ""
   if minimal then
     match name, result.minimality with
     | some n, some (stmt, proof) =>
-      let declName := (← getCurrNamespace) ++ n.appendAfter "_minimal"
-      liftCoreM <| addDecl <| .thmDecl
-        { name := declName, levelParams := [], «type» := stmt, value := proof }
+      addTraceTheorem (n.appendAfter "_minimal") stmt proof
       minimalityMsg := s!", and none shorter ({n.appendAfter "_minimal"})"
     | none, some _ => minimalityMsg := ", and none shorter"
     | _, none => minimalityMsg := ", the least possible"
@@ -1256,7 +1264,7 @@ def elabTraceRefute (name : Option Name) (spec : TraceSpec) (for? : Option Trace
     match answer with
     | .unsat proof =>
       trace[veil.trace.search] "at most {limit} steps: no trace"
-      let proof ← reproveWithSolver stmt proof m!"no trace{bounds} exists"
+      let proof ← proveAsConfigured stmt (some proof) m!"no trace{bounds} exists"
       -- The theorem is stated over reachability: every segment within its cap.
       let clean ← mkReachStatementExpr mod spec (.within caps) false ct?
       return Sum.inl (clean, ← proveReachForall mod spec slots none ct? clean stmt proof)
@@ -1276,8 +1284,7 @@ def elabTraceRefute (name : Option Name) (spec : TraceSpec) (for? : Option Trace
   | .inl (stmt, proof) =>
     let mut declMsg := ""
     if let some n := name then
-      liftCoreM <| addDecl <| .thmDecl
-        { name := (← getCurrNamespace) ++ n, levelParams := [], «type» := stmt, value := proof }
+      addTraceTheorem n stmt proof
       declMsg := s!" ({n})"
     logInfoAt stx m!"No trace{bounds}{forDesc for?}{declMsg}."
   | .inr (result, recheck, (traceJson, traceText)) =>
