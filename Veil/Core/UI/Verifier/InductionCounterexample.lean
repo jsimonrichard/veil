@@ -193,7 +193,10 @@ def getInductiveConstructors (indName : Name) : MetaM (Array Name) := do
   | some (.inductInfo info) => pure info.ctors.toArray
   | _ => pure #[]
 
-/-- Fallback sort type used when the model does not provide a cardinality. -/
+/-- The sort type used when the model gives a sort no cardinality. lean-smt declares a sort only
+when the query mentions it, and cvc5 then gives every declared sort its domain, so a sort is
+missing when no symbol of the query has it: none of the values decoded from the model is of that
+sort, and any inhabited type serves. -/
 private def defaultSmtSortType : Expr :=
   mkApp (mkConst ``Fin) (mkNatLit 1)
 
@@ -236,6 +239,7 @@ def resolveSortArgsAndEnumAdapts (model : Model) (mod : Module) (sortMap : Std.H
   let mut enumAdapts : Array EnumSortAdaptation := #[]
 
   for (p, sortKind) in mod.sortParams do
+    -- A sort missing from the model is one the query does not use (see `defaultSmtSortType`).
     let smtType := sortMap[p.name]?.getD defaultSmtSortType
     let (sortArg, enumAdapt?) ← match sortKind with
       | .uninterpretedSort =>
@@ -311,6 +315,21 @@ def classifyModelValues (model : Model) (mod : Module) (actionName : Name)
 
 /-! ## Expression Building Functions -/
 
+/-! ### Values missing from a model
+
+lean-smt asks cvc5 for the value of every constant the query declares (`Smt.solve` calls
+`getValue` on each declared term), but the query declares only the free variables that occur in
+it: `smt` first clears the hypotheses its goal does not depend on. So the model omits the state
+fields, theory fields and action arguments that the goal handed to the solver does not mention,
+such as a field that neither the invariant nor the step reads or writes, or an argument the
+action never reads. Any value satisfies the query for those, and the builders below use
+`default` for them.
+
+The model alone cannot tell such a variable from one that Veil's preprocessing removed or renamed
+before the query (as it did when it split a `Fin` argument into `val` and `isLt`): neither is in
+the query or in the model's context. The symbols every trace query mentions are not defaulted:
+see `buildTraceFromModel`. -/
+
 /-- Build an Instantiation struct literal expression from resolved sort arguments. -/
 def buildInstantiationExpr (mod : Module) (sortArgs : Array Expr) : MetaM Expr := do
   let instName := mod.name ++ `Instantiation
@@ -318,7 +337,8 @@ def buildInstantiationExpr (mod : Module) (sortArgs : Array Expr) : MetaM Expr :
 
 /-- Build a State struct literal expression from field values.
     Handles Prop<->Bool conversion for SMT model values.
-    Uses `default` for fields not present in the model. -/
+    Uses `default` for fields not present in the model: see *Values missing from a model*
+    above. -/
 def buildStateExpr (mod : Module) (sortArgs : Array Expr)
     (fieldMap : Std.HashMap Name Expr) (enumAdapts : Array EnumSortAdaptation := #[]) : MetaM Expr := do
   let stateName := mod.name ++ `State
@@ -331,14 +351,15 @@ def buildStateExpr (mod : Module) (sortArgs : Array Expr)
     let expectedType ← Meta.reduceAll (← mkAppM fieldAbstractTypeName (sortArgs.push fieldLabel))
     match fieldMap[sc.name]? with
     | some e => adaptSmtExprType e expectedType enumAdapts
-    | none =>
-      -- dbg_trace "State field {sc.name} not found in model, using default"
-      mkAppOptM ``default #[some expectedType, none]
+    -- A field the query does not mention, which is common (an invariant or a step that does not
+    -- touch it); see *Values missing from a model* above.
+    | none => mkAppOptM ``default #[some expectedType, none]
   mkAppOptM (stateName ++ `mk) <| (#[dispatcher] ++ fieldValues).map (Option.some ·)
 
 /-- Build a Theory struct literal expression from field values.
     Handles Prop<->Bool conversion for SMT model values.
-    Uses `default` for fields not present in the model. -/
+    Uses `default` for fields not present in the model: see *Values missing from a model*
+    above. -/
 def buildTheoryExpr (mod : Module) (sortArgs : Array Expr)
     (fieldMap : Std.HashMap Name Expr) (enumAdapts : Array EnumSortAdaptation := #[]) : MetaM Expr := do
   let theoryName := mod.name ++ `Theory
@@ -352,13 +373,13 @@ def buildTheoryExpr (mod : Module) (sortArgs : Array Expr)
     let expectedType ← Meta.reduceAll (← Meta.forallBoundedTelescope projTypeInstantiated (some 1) fun _ retTy => pure retTy)
     match fieldMap[sc.name]? with
     | some e => adaptSmtExprType e expectedType enumAdapts
-    | none =>
-      -- dbg_trace "Theory field {sc.name} not found in model, using default"
-      mkAppOptM ``default #[some expectedType, none]
+    -- A field the query does not mention; see *Values missing from a model* above.
+    | none => mkAppOptM ``default #[some expectedType, none]
   mkAppOptM (theoryName ++ `mk) <| (sortArgs ++ fieldValues).map (Option.some ·)
 
 /-- Build a Label constructor expression from action name and a parameter lookup function.
-    Uses `default` for parameters not found by the lookup function.
+    Uses `default` for parameters not found by the lookup function: see *Values missing from a
+    model* above.
     Returns `none` if the action is an initializer (which has no Label constructor).
 
     The `lookupParam` function takes the parameter index and returns an optional expression. -/
@@ -376,11 +397,14 @@ def buildLabelExprCore (mod : Module) (sortArgs : Array Expr)
       let expectedType ← Meta.reduceAll (← Meta.inferType args[idx]!)
       match lookupParam idx with
       | some e => adaptSmtExprType e expectedType enumAdapts
+      -- An argument the query does not mention, such as one the action never reads.
+      -- See *Values missing from a model* above.
       | none => mkAppOptM ``default #[some expectedType, none]
   some <$> mkAppOptM labelName ((sortArgs ++ paramValues).map (Option.some ·))
 
 /-- Build a Label constructor expression from action name and a parameter map (by name).
-    Uses `default` for parameters not present in the model.
+    Uses `default` for parameters not present in the model: see *Values missing from a model*
+    above.
     Returns `none` if the action is an initializer (which has no Label constructor). -/
 def buildLabelExpr (mod : Module) (sortArgs : Array Expr)
     (actionName : Name) (paramMap : Std.HashMap Name Expr)
@@ -398,9 +422,8 @@ def getSortArgs (mod : Module) (sortMap : Std.HashMap Name Expr) : MetaM (Array 
   mod.sortParams.mapM fun (sp, _) =>
     match sortMap[sp.name]? with
     | some e => pure e
-    | none =>
-      -- dbg_trace "Sort {sp.name} not found in model, using Fin 1 as default"
-      pure (mkApp (mkConst ``Fin) (mkNatLit 1))
+    -- A sort the query does not use (see `defaultSmtSortType`).
+    | none => pure defaultSmtSortType
 
 /-- Build all counterexample expressions from a Model.
     Returns expressions that can be converted to runtime values via evalExpr.
