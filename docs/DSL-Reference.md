@@ -637,6 +637,17 @@ unsat trace {
 
 Note that checking time grows exponentially with the trace length.
 
+##### Trace Theorems
+
+A named trace followed by `by` and a proof adds a theorem of that name instead
+of asking the solver:
+
+- `unsat trace [n] { … } by veil_bmc` states that no execution of the given
+  shape exists: `∀ …, ¬ (init ∧ steps ∧ assertions)`. `veil_bmc` proves it with
+  the solver, trusted or reconstructed according to `veil.smt.trust`.
+- `sat trace [n] { … } by tac` states that such an execution exists:
+  `∃ …, init ∧ steps ∧ assertions`. The proof gives the execution.
+
 #### Checking Temporal Properties
 
 `#temporal_check` model checks the module's temporal properties on a finite
