@@ -1028,23 +1028,17 @@ structure TraceSearchState where
 
 It asks for at most `b` steps, with `lo ≤ b < hi` (`hi` the length of the trace): a trace (of at most
 `b` steps) lowers `hi`, and none raises `lo` to `b + 1`. When they meet, the last unsatisfiable query,
-at `hi - 1`, is the proof that the trace is the shortest. `veil.trace.shrink` picks `b`. With
-`"linear"`, `b = hi - 1`: a single unsatisfiable query, but as many satisfiable ones as steps the
-first trace has too many. With `"binary"`, the first `b` is also `hi - 1`, which settles the common
-case of a first trace that is already the shortest with one query; if that finds a shorter trace,
-`b` is halfway between `lo` and `hi` from then on. -/
+at `hi - 1`, is the proof that the trace is the shortest. The first `b` is `hi - 1`, which settles
+the common case of a first trace that is already the shortest with one query; if that finds a
+shorter trace, `b` is halfway between `lo` and `hi` from then on. -/
 def shrinkTrace (mod : Module) (spec : TraceSpec) (caps : Array Nat) (st : TraceSearchState)
     (ct? : Option ConcreteTheory := none) : TermElabM TraceSearchResult := do
-  let binary ← match veil.trace.shrink.get (← getOptions) with
-    | "binary" => pure true
-    | "linear" => pure false
-    | v => throwError "veil.trace.shrink is \"{v}\"; its values are \"binary\" and \"linear\""
   let mut st := st
   let mut halve := false
   while st.lo < totalSteps st.steps do
     let hi := totalSteps st.steps
     let bound := if halve then (st.lo + hi - 1) / 2 else hi - 1
-    halve := binary
+    halve := true
     let (e, slots, answer) ← askTraceBound mod spec caps bound ct?
     st := { st with queries := st.queries + 1 }
     match answer with

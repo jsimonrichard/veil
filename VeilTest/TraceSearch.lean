@@ -60,22 +60,6 @@ info: 'TraceSearchFlag.flag_set_minimal' depends on axioms: [propext, Classical.
 #guard_msgs in
 #print axioms flag_set_minimal
 
--- `veil.trace.shrink "linear"` asks for one step fewer each time.
-#guard_msgs(drop info) in
-set_option veil.trace.shrink "linear" in
-sat trace [flag_set_linear] minimal {
-  any actions
-  assert flag
-}
-
-/-- error: veil.trace.shrink is "fast"; its values are "binary" and "linear" -/
-#guard_msgs in
-set_option veil.trace.shrink "fast" in
-sat trace minimal {
-  any actions
-  assert flag
-}
-
 -- Without `minimal`, only the existence theorem is added.
 #guard_msgs(drop info) in
 sat trace [flag_set_again] {
