@@ -138,15 +138,18 @@ sat trace [with_proof] {
   assert flag
 } by sorry
 
+#eval Veil.traceDecodeFailureForTesting.set true
+
 /--
-error: the query for at most 8 steps failed: the solver found a trace, but it could not be read from the model: injected failure, veil.trace.debug.failDecode
+error: the query for at most 8 steps failed: the solver found a trace, but it could not be read from the model: injected failure (traceDecodeFailureForTesting)
 -/
 #guard_msgs in
-set_option veil.trace.debug.failDecode true in
 sat trace {
   any actions
   assert flag
 }
+
+#eval Veil.traceDecodeFailureForTesting.set false
 
 end TraceSearchFlag
 

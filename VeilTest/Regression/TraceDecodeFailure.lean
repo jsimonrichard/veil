@@ -25,10 +25,10 @@ action set_flag {
 #guard_msgs(drop warning) in
 #gen_spec
 
-set_option veil.trace.debug.failDecode true
+#eval Veil.traceDecodeFailureForTesting.set true
 
 /--
-error: the solver found a trace, but it could not be read from the model: injected failure, veil.trace.debug.failDecode
+error: the solver found a trace, but it could not be read from the model: injected failure (traceDecodeFailureForTesting)
 -/
 #guard_msgs in
 sat trace {
@@ -37,12 +37,14 @@ sat trace {
 }
 
 /--
-error: the solver found a trace, but it could not be read from the model: injected failure, veil.trace.debug.failDecode
+error: the solver found a trace, but it could not be read from the model: injected failure (traceDecodeFailureForTesting)
 -/
 #guard_msgs in
 unsat trace {
   set_flag
   assert flag
 }
+
+#eval Veil.traceDecodeFailureForTesting.set false
 
 end TraceDecodeFailure

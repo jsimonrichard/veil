@@ -41,6 +41,10 @@ public meta section
 namespace Veil
 open Lean Elab Meta Term Tactic
 
+/-- For Veil's tests only: when set, reading a trace out of a satisfiable trace query's model fails,
+as if the model could not be decoded. -/
+initialize traceDecodeFailureForTesting : IO.Ref Bool ← IO.mkRef false
+
 /-- What a bounded trace query answered. -/
 inductive TraceQueryAnswer where
   /-- The statement `∀ …, ¬ conj` holds: no such trace exists. `proof` proves it. -/
@@ -82,8 +86,8 @@ def runTraceQuery (stmt : Expr) (numTransitions : Nat) (concrete? : Option Concr
       let some model := sat.findSome? id
         | return .failed m!"the solver found a trace, but returned no model"
       try
-        if veil.trace.debug.failDecode.get (← getOptions) then
-          throwError "injected failure, veil.trace.debug.failDecode"
+        if ← traceDecodeFailureForTesting.get then
+          throwError "injected failure (traceDecodeFailureForTesting)"
         return .sat (← buildTraceFromModel model mod numTransitions concrete?)
       catch ex =>
         return .failed m!"the solver found a trace, but it could not be read from the model: \

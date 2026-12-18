@@ -202,12 +202,6 @@ register_option veil.trace.findShortestCounterexample : Bool := {
   trust the solver whatever `veil.smt.trust` says."
 }
 
-register_option veil.trace.debug.failDecode : Bool := {
-  defValue := false
-  descr := "For tests: make reading a trace out of a satisfiable symbolic trace query's model \
-  fail, as if the model could not be decoded."
-}
-
 register_option veil.experimental.wpCompact : Bool := {
   defValue := true
   descr := "Experimental. If true, compact generated `wp_local_eq.pred` definitions by sharing duplicated postcondition branches with `letEq` and exposing abstract-state conditionals field-wise."
